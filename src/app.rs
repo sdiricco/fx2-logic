@@ -1,7 +1,7 @@
 //! Main window.
 
 use crate::analysis::{duty_series, stats, Capture, Stats, CHANNELS};
-use crate::capture::{self, CaptureJob, CaptureRequest, Edge, RATES};
+use crate::capture::{self, CaptureJob, CaptureRequest, Edge, LiveJob, LiveMsg, RATES};
 use crate::wave::{self, fmt_freq, fmt_time, Cursors, Row, View, COLORS};
 use egui::{Color32, RichText};
 use egui_plot::{Line, Plot};
@@ -15,6 +15,17 @@ enum Scope {
     Cursors,
     All,
 }
+
+#[derive(PartialEq, Clone, Copy)]
+enum Mode {
+    /// Fixed duration, optional trigger.
+    Single,
+    /// Continuous recording until Stop.
+    Live,
+}
+
+/// Live recording stops by itself above this many edges (~16 bytes each).
+const LIVE_MAX_EDGES: usize = 120_000_000;
 
 #[derive(PartialEq, Clone, Copy)]
 enum Tab {
@@ -37,6 +48,10 @@ pub struct App {
     duration: f64,
     trigger: Option<(usize, Edge)>,
     job: Option<CaptureJob>,
+    mode: Mode,
+    live: Option<LiveJob>,
+    /// Live: keep the view on the newest data.
+    follow: bool,
     status: String,
     error: bool,
 
@@ -49,7 +64,7 @@ pub struct App {
     stats_cache: Option<((u64, u64, u64), Vec<Stats>)>,
     ramp_ch: usize,
     ramp_window_ms: f64,
-    ramp_cache: Option<((u64, usize, u64), Vec<[f64; 2]>)>,
+    ramp_cache: Option<((u64, usize, u64, u64), Vec<[f64; 2]>)>,
 
     /// Command-line test mode (see `TestArgs`).
     test: TestArgs,
@@ -65,6 +80,8 @@ struct TestArgs {
     frames: u32,
     /// Start a real capture on launch; the screenshot is taken once it has finished.
     capture: bool,
+    /// `--live <s>`: record live for this many seconds, screenshot while recording.
+    live_secs: Option<f64>,
     frames_with_data: u32,
 }
 
@@ -79,6 +96,9 @@ impl App {
             duration: 3.0,
             trigger: None,
             job: None,
+            mode: Mode::Single,
+            live: None,
+            follow: true,
             status: "Ready. Connect the logic analyzer and press Capture, or try the Demo.".into(),
             error: false,
             view: View::default(),
@@ -108,6 +128,10 @@ impl App {
         }
         app.test.screenshot = arg("--screenshot").map(Into::into);
         app.test.capture = args.iter().any(|a| a == "--capture");
+        app.test.live_secs = arg("--live").and_then(|s| s.parse().ok());
+        if app.test.live_secs.is_some() {
+            app.mode = Mode::Live;
+        }
         if let Some(t) = arg("--trigger") {
             app.trigger = (|| {
                 let ch: usize = t.get(1..2)?.parse().ok()?;
@@ -143,6 +167,75 @@ impl App {
         self.error = false;
     }
 
+    fn start_live(&mut self, ctx: &egui::Context) {
+        let ctx = ctx.clone();
+        self.live = Some(capture::start_live(self.rate, move || ctx.request_repaint()));
+        self.follow = true;
+        self.status = "Live: starting…".into();
+        self.error = false;
+    }
+
+    fn poll_live(&mut self) {
+        let Some(job) = &mut self.live else { return };
+        let mut ended = None;
+        for msg in job.poll() {
+            match msg {
+                LiveMsg::Data { first, len, edges } => {
+                    if let Some(first) = first {
+                        self.cap = Some(Capture::live(job.rate as f64, first));
+                        self.generation += 1;
+                        self.cursors = Cursors::default();
+                        // Start with a 1 s window that follows the newest data.
+                        self.view.spp = job.rate as f64 / self.view.width.max(1.0) as f64;
+                        self.fit_pending = false;
+                    }
+                    if let Some(cap) = &mut self.cap {
+                        cap.append(len, edges);
+                    }
+                }
+                LiveMsg::End(err) => ended = Some(err),
+            }
+        }
+        if let Some(cap) = &self.cap {
+            let secs = job.started.elapsed().as_secs_f64();
+            let mb = cap.edge_count() as f64 * 16.0 / 1e6;
+            self.status = format!(
+                "Live: {} recorded · {} edges · {:.0} MB",
+                fmt_time(cap.duration_s()),
+                cap.edge_count(),
+                mb
+            );
+            // The device streams at the real sample rate: much less data than expected
+            // means the USB link cannot keep up and the recording has gaps.
+            let expected = (secs - 0.5).max(0.0) * job.rate as f64;
+            if expected > 2.0 * job.rate as f64 && (cap.len as f64) < 0.85 * expected {
+                self.status += " · ⚠ USB too slow for this sample rate: lower it";
+            }
+            if cap.edge_count() > LIVE_MAX_EDGES && !job.stopping {
+                job.stop();
+                self.status += " · stopped: memory limit reached";
+            }
+        }
+        if let Some(err) = ended {
+            self.live = None;
+            if let Some(cap) = &mut self.cap {
+                cap.finish();
+                self.generation += 1;
+            }
+            match err {
+                Some(e) => {
+                    self.status = e;
+                    self.error = true;
+                }
+                None => {
+                    if let Some(cap) = &self.cap {
+                        self.status = format!("Live recording stopped: {} recorded.", fmt_time(cap.duration_s()));
+                    }
+                }
+            }
+        }
+    }
+
     fn poll_job(&mut self) {
         let Some(job) = &self.job else { return };
         if let Some(res) = job.poll() {
@@ -160,14 +253,20 @@ impl App {
     // ---- Toolbar -------------------------------------------------------------------
     fn toolbar(&mut self, ui: &mut egui::Ui) {
         ui.horizontal_wrapped(|ui| {
-            let busy = self.job.is_some();
+            let busy = self.job.is_some() || self.live.is_some();
             ui.add_enabled_ui(!busy, |ui| {
+                ui.selectable_value(&mut self.mode, Mode::Single, "Single").on_hover_text("Capture a fixed duration, optionally on a trigger");
+                ui.selectable_value(&mut self.mode, Mode::Live, "Live").on_hover_text("Record continuously until Stop");
+                ui.separator();
                 ui.label("Sample rate");
                 egui::ComboBox::from_id_salt("rate").selected_text(fmt_freq(self.rate as f64)).show_ui(ui, |ui| {
                     for &r in RATES {
                         ui.selectable_value(&mut self.rate, r, fmt_freq(r as f64));
                     }
                 });
+                if self.mode == Mode::Live {
+                    return;
+                }
                 ui.label("Duration");
                 egui::ComboBox::from_id_salt("dur").selected_text(fmt_time(self.duration)).show_ui(ui, |ui| {
                     for &d in DURATIONS {
@@ -191,16 +290,30 @@ impl App {
             });
 
             let samples = self.rate as f64 * self.duration;
-            if samples > 250e6 {
+            if self.mode == Mode::Live && self.rate > 8_000_000 {
+                ui.label(RichText::new("⚠ live above 8 MHz may lose data").color(Color32::from_rgb(0xF2, 0x99, 0x4A)));
+            }
+            if self.mode == Mode::Single && samples > 250e6 {
                 ui.label(RichText::new("⚠ too many samples").color(Color32::from_rgb(0xF2, 0x99, 0x4A)));
             }
 
+            let green = Color32::from_rgb(0x6F, 0xCF, 0x97);
             if let Some(job) = &self.job {
                 if ui.button(RichText::new("■ Cancel").strong()).clicked() {
                     job.cancel();
                 }
                 ui.add(egui::ProgressBar::new(job.progress()).desired_width(140.0).show_percentage());
-            } else if ui.button(RichText::new("● Capture").strong().color(Color32::from_rgb(0x6F, 0xCF, 0x97))).clicked() {
+            } else if let Some(live) = &mut self.live {
+                if ui.button(RichText::new("■ Stop").strong().color(Color32::from_rgb(0xEB, 0x57, 0x57))).clicked() {
+                    live.stop();
+                }
+                ui.toggle_value(&mut self.follow, "⇥ Follow").on_hover_text("Keep the view on the newest data");
+            } else if self.mode == Mode::Live {
+                if ui.button(RichText::new("● Start live").strong().color(green)).clicked() {
+                    let ctx = ui.ctx().clone();
+                    self.start_live(&ctx);
+                }
+            } else if ui.button(RichText::new("● Capture").strong().color(green)).clicked() {
                 let ctx = ui.ctx().clone();
                 self.start_capture(&ctx);
             }
@@ -370,9 +483,13 @@ impl App {
             });
             ui.label(RichText::new("Average duty per time window: shows ramps and modulation of a PWM signal.").weak());
         });
-        let key = (self.generation, self.ramp_ch, (self.ramp_window_ms * 1000.0) as u64);
+        // Live: refresh ~5 times per second. Long captures: wider windows so the
+        // plot never has more than ~4000 points.
+        let tick = cap.len / (cap.rate as u64 / 5).max(1);
+        let key = (self.generation, self.ramp_ch, (self.ramp_window_ms * 1000.0) as u64, tick);
         if self.ramp_cache.as_ref().map(|c| c.0) != Some(key) {
-            let s = duty_series(&cap.channels[self.ramp_ch], cap.rate, cap.len, self.ramp_window_ms / 1000.0);
+            let window = (self.ramp_window_ms / 1000.0).max(cap.duration_s() / 4000.0);
+            let s = duty_series(&cap.channels[self.ramp_ch], cap.rate, cap.len, window);
             self.ramp_cache = Some((key, s));
         }
         let pts = self.ramp_cache.as_ref().unwrap().1.clone();
@@ -427,6 +544,7 @@ impl App {
 impl eframe::App for App {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         self.poll_job();
+        self.poll_live();
 
         // Keyboard.
         let typing = ui.ctx().text_edit_focused();
@@ -478,6 +596,21 @@ impl eframe::App for App {
         // Automated test: set the view, wait a few frames, save a screenshot and exit.
         if let Some(path) = self.test.screenshot.clone() {
             self.test.frames += 1;
+            if let Some(secs) = self.test.live_secs {
+                if self.test.frames == 2 {
+                    let ctx = ui.ctx().clone();
+                    self.start_live(&ctx);
+                }
+                if self.error {
+                    eprintln!("error: {}", self.status);
+                    std::process::exit(1);
+                }
+                let recorded = self.cap.as_ref().map_or(0.0, |c| c.duration_s());
+                if recorded >= secs {
+                    self.test.frames_with_data += 1;
+                }
+                self.test.frames = if self.test.frames_with_data > 0 { self.test.frames_with_data.max(3) } else { 3.min(self.test.frames) };
+            }
             if self.test.capture {
                 if self.test.frames == 2 {
                     let ctx = ui.ctx().clone();
@@ -529,9 +662,16 @@ impl eframe::App for App {
                 self.view.fit(cap.len);
                 self.fit_pending = false;
             }
-            egui::ScrollArea::vertical().show(ui, |ui| {
-                wave::show(ui, cap, &mut self.view, &rows, &mut self.cursors);
-            });
+            let live = self.live.is_some();
+            if live && self.follow {
+                // Newest data at the right edge (or from 0 until the window is full).
+                let span = self.view.width as f64 * self.view.spp;
+                self.view.start = (cap.len as f64 - span).max(0.0);
+            }
+            let panned = egui::ScrollArea::vertical().show(ui, |ui| wave::show(ui, cap, &mut self.view, &rows, &mut self.cursors)).inner;
+            if live && panned {
+                self.follow = false;
+            }
         });
     }
 }

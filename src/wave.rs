@@ -144,7 +144,8 @@ pub fn fmt_freq(f: f64) -> String {
     }
 }
 
-/// Draws the view and handles zoom, pan and cursors. Returns true if the view changed.
+/// Draws the view and handles zoom, pan and cursors. Returns true if the user panned
+/// (scrolled sideways, dragged or fitted): in live mode that stops following the end.
 pub fn show(ui: &mut egui::Ui, cap: &Capture, view: &mut View, rows: &[Row], cur: &mut Cursors) -> bool {
     let avail = ui.available_size();
     let height = (RULER_H + rows.len() as f32 * ROW_H).max(avail.y);
@@ -152,7 +153,7 @@ pub fn show(ui: &mut egui::Ui, cap: &Capture, view: &mut View, rows: &[Row], cur
     let painter = ui.painter_at(rect);
     let plot = Rect::from_min_max(Pos2::new(rect.left() + LABEL_W, rect.top()), rect.max);
     view.width = plot.width().max(1.0);
-    let before = (view.start, view.spp);
+    let mut panned = false;
     let len = cap.len;
 
     // ---- Interaction ---------------------------------------------------------
@@ -166,6 +167,7 @@ pub fn show(ui: &mut egui::Ui, cap: &Capture, view: &mut View, rows: &[Row], cur
         }
         if scroll.x != 0.0 {
             view.pan(scroll.x, len);
+            panned = true;
         }
         if zoom != 1.0 {
             view.zoom_at(1.0 / zoom as f64, x, len);
@@ -176,6 +178,7 @@ pub fn show(ui: &mut egui::Ui, cap: &Capture, view: &mut View, rows: &[Row], cur
     }
     if resp.dragged_by(egui::PointerButton::Primary) || resp.dragged_by(egui::PointerButton::Middle) {
         view.pan(resp.drag_delta().x, len);
+        panned = true;
     }
     if let Some(p) = pointer {
         let s = view.start + (p.x - plot.left()) as f64 * view.spp;
@@ -187,6 +190,7 @@ pub fn show(ui: &mut egui::Ui, cap: &Capture, view: &mut View, rows: &[Row], cur
         }
         if resp.double_clicked() {
             view.fit(len);
+            panned = true;
         }
     }
 
@@ -263,7 +267,7 @@ pub fn show(ui: &mut egui::Ui, cap: &Capture, view: &mut View, rows: &[Row], cur
     }
     painter.rect_stroke(rect, 0.0, Stroke::new(1.0, Color32::from_rgb(0x2a, 0x2f, 0x38)), StrokeKind::Inside);
 
-    before != (view.start, view.spp)
+    panned
 }
 
 #[allow(clippy::too_many_arguments)]

@@ -6,8 +6,10 @@ with millions of edges, with automatic frequency and duty-cycle measurements.
 
 ## Features
 
-- **Capture** from FX2 logic analyzers through `sigrok-cli` (`fx2lafw` driver), 100 kHz to
-  24 MHz, with an optional **trigger** on the rising or falling edge of any channel.
+- **Single capture** from FX2 logic analyzers through `sigrok-cli` (`fx2lafw` driver),
+  100 kHz to 24 MHz, with an optional **trigger** on the rising or falling edge of any channel.
+- **Live recording**: streams continuously until you press Stop. The view follows the newest
+  data and the measurements update in real time; scroll back at any time (Follow resumes).
 - **Waveforms** that stay fluid at any zoom. In dense regions (e.g. a PWM seen from far
   away) the fill height is the duty cycle, so ramps and modulation are visible at a glance.
 - **Automatic measurements** per channel: state (always high/low, PWM/clock, pulses),
@@ -45,13 +47,18 @@ expect it, check the probe and the ground.
 
 ## Usage
 
-1. Choose the **Sample rate** (4 MHz is fine for signals up to a few tens of kHz) and the
-   **Duration**.
-2. Optionally choose a **Trigger** (e.g. "D1 ↑"). With a trigger, the capture starts at the
-   first matching edge; if the signal is already in the target state it will wait forever —
-   press Cancel and use "None".
-3. Press **● Capture**.
-4. Read the **Measurements** at the bottom, or open **Duty over time**.
+**Single**: choose the **Sample rate** (4 MHz is fine for signals up to a few tens of kHz)
+and the **Duration**, optionally a **Trigger** (e.g. "D1 ↑"), then press **● Capture**.
+With a trigger the capture starts at the first matching edge; if the signal is already in
+the target state it waits forever — press Cancel and use "None".
+
+**Live**: choose the sample rate and press **● Start live**; press **■ Stop** when done.
+Scrolling sideways pauses following, **⇥ Follow** resumes it. Keep live recording at
+**8 MHz or less**: above that the USB link may not keep up (the status bar warns when data
+is lost). Memory use is ~16 bytes per edge (shown in the status bar); recording stops by
+itself at 120 million edges.
+
+Read the **Measurements** at the bottom, or open **Duty over time**.
 
 | Input | Action |
 |---|---|
@@ -67,6 +74,14 @@ expect it, check the probe and the ground.
 - **Acquisition**: `sigrok-cli -d fx2lafw --config samplerate=… --samples … -O binary` writes
   raw samples (1 byte = 8 channels) to stdout; a background thread reads them in chunks,
   with progress and cancel.
+- **Live**: `sigrok-cli --continuous` with its stdin kept open (it stops on the first key
+  or EOF on stdin, which is also how Stop works). Edges are extracted on the background
+  thread and sent to the UI ~30 times per second; the prefix sums and the block index are
+  extended incrementally, so a long recording stays as fast as a short one.
+- **Sample-rate quirk**: with fx2lafw a new sample rate only takes effect on the *next*
+  acquisition, so the first capture after a change silently runs at the old rate (and every
+  time and frequency is wrong). The program always runs a 1-sample "priming" acquisition at
+  the requested rate first (~0.1 s).
 - **No raw samples in memory**: each channel keeps only its initial level and the list of
   **edges**. A 20 kHz PWM captured at 4 MHz is ~100× smaller.
 - **Prefix sums** of the high time: the duty cycle of any range costs two binary searches,
@@ -94,6 +109,7 @@ cargo run --release -- --demo --screenshot /tmp/shot.png               # whole c
 cargo run --release -- --demo --view 2400,2400.25 --screenshot z.png   # zoom 2400–2400.25 ms
 cargo run --release -- --demo --tab ramp --screenshot r.png            # duty over time
 cargo run --release -- --capture --trigger none --screenshot c.png     # real capture
+cargo run --release -- --live 5 --screenshot l.png                     # 5 s live recording
 ```
 
 | File | Contents |
@@ -107,5 +123,5 @@ cargo run --release -- --capture --trigger none --screenshot c.png     # real ca
 
 - Hardware limits: 8 digital channels, 24 MHz max, no analog inputs.
 - At 24 MHz the USB link may not keep up for long captures: prefer 4–12 MHz.
-- No protocol decoders (UART, I2C, SPI) and no continuous live view yet: capture, then
-  analyse.
+- No protocol decoders (UART, I2C, SPI) yet.
+- No trigger in live mode.

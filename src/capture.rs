@@ -62,6 +62,21 @@ pub fn sigrok_cli() -> PathBuf {
     PathBuf::from("sigrok-cli")
 }
 
+/// Works around an fx2lafw quirk: a new sample rate only takes effect on the
+/// *next* acquisition, so the first capture after a change would silently run at
+/// the old rate (and every time and frequency would be wrong). A 1-sample capture
+/// at the requested rate first (~0.1 s) makes the real one correct.
+fn prime_rate(rate: u64) {
+    let _ = Command::new(sigrok_cli())
+        .args(["-d", "fx2lafw", "--config"])
+        .arg(format!("samplerate={rate}"))
+        .args(["--samples", "1", "-O", "binary"])
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status();
+}
+
 /// Starts a capture: sigrok-cli writes raw samples (1 byte = 8 channels) to
 /// stdout; we read them in chunks and then extract the edges.
 pub fn start(req: CaptureRequest, repaint: impl Fn() + Send + 'static) -> CaptureJob {
@@ -82,6 +97,7 @@ pub fn start(req: CaptureRequest, repaint: impl Fn() + Send + 'static) -> Captur
 
     std::thread::spawn(move || {
         let result = (|| -> Result<Capture, String> {
+            prime_rate(req.rate);
             let mut child = cmd.spawn().map_err(|e| {
                 format!("Could not start sigrok-cli ({e}). Install it with: brew install sigrok-cli")
             })?;
@@ -125,6 +141,121 @@ fn explain_error(stderr: &str, ok: bool) -> String {
     } else {
         s.to_string()
     }
+}
+
+// ---- Live (continuous) capture ------------------------------------------------------
+
+pub enum LiveMsg {
+    /// New edges. `first` is the very first sample (only in the first message).
+    Data { first: Option<u8>, len: u64, edges: Vec<Vec<u64>> },
+    /// The acquisition ended: `None` = stopped normally, `Some(error)` otherwise.
+    End(Option<String>),
+}
+
+/// A continuous capture: sigrok-cli streams until stopped, edges are extracted on
+/// the background thread and sent to the UI in small batches.
+pub struct LiveJob {
+    pub rate: u64,
+    pub started: std::time::Instant,
+    child: Arc<Mutex<Option<Child>>>,
+    rx: mpsc::Receiver<LiveMsg>,
+    pub stopping: bool,
+}
+
+impl LiveJob {
+    pub fn poll(&self) -> Vec<LiveMsg> {
+        self.rx.try_iter().collect()
+    }
+
+    /// Stops the acquisition. sigrok-cli stops on any key on its stdin; kill as a fallback.
+    pub fn stop(&mut self) {
+        self.stopping = true;
+        if let Some(child) = self.child.lock().unwrap().as_mut() {
+            let ok = child.stdin.as_mut().is_some_and(|s| s.write_all(b"\n").and_then(|_| s.flush()).is_ok());
+            if !ok {
+                let _ = child.kill();
+            }
+        }
+    }
+
+}
+
+impl Drop for LiveJob {
+    /// Never leave sigrok-cli streaming in the background.
+    fn drop(&mut self) {
+        if let Some(child) = self.child.lock().unwrap().as_mut() {
+            let _ = child.kill();
+        }
+    }
+}
+
+pub fn start_live(rate: u64, repaint: impl Fn() + Send + 'static) -> LiveJob {
+    let child_slot: Arc<Mutex<Option<Child>>> = Arc::new(Mutex::new(None));
+    let (tx, rx) = mpsc::channel();
+    let job = LiveJob { rate, started: std::time::Instant::now(), child: child_slot.clone(), rx, stopping: false };
+
+    std::thread::spawn(move || {
+        prime_rate(rate);
+        let mut cmd = Command::new(sigrok_cli());
+        cmd.args(["-d", "fx2lafw", "--config"])
+            .arg(format!("samplerate={rate}"))
+            .args(["--continuous", "-O", "binary"])
+            // stdin must stay open: sigrok-cli stops at the first key (or EOF) on it.
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped());
+        let mut child = match cmd.spawn() {
+            Ok(c) => c,
+            Err(e) => {
+                let _ = tx.send(LiveMsg::End(Some(format!(
+                    "Could not start sigrok-cli ({e}). Install it with: brew install sigrok-cli"
+                ))));
+                repaint();
+                return;
+            }
+        };
+        let mut stdout = child.stdout.take().unwrap();
+        let mut stderr = child.stderr.take().unwrap();
+        *child_slot.lock().unwrap() = Some(child);
+
+        let mut ex = crate::analysis::EdgeExtractor::default();
+        let mut edges: Vec<Vec<u64>> = vec![Vec::new(); crate::analysis::CHANNELS];
+        let mut first = None;
+        let mut buf = vec![0u8; 1 << 16];
+        let mut last_send = std::time::Instant::now();
+        loop {
+            let n = match stdout.read(&mut buf) {
+                Ok(0) | Err(_) => 0,
+                Ok(n) => n,
+            };
+            if n > 0 {
+                if let Some(f) = ex.feed(&buf[..n], &mut edges) {
+                    first = Some(f);
+                }
+            }
+            // Batch updates (~30 per second) so the UI is not flooded.
+            if (n == 0 || last_send.elapsed().as_millis() >= 33) && (ex.len() > 0) {
+                let batch = std::mem::replace(&mut edges, vec![Vec::new(); crate::analysis::CHANNELS]);
+                if tx.send(LiveMsg::Data { first: first.take(), len: ex.len(), edges: batch }).is_err() {
+                    break;
+                }
+                last_send = std::time::Instant::now();
+                repaint();
+            }
+            if n == 0 {
+                break;
+            }
+        }
+        let mut err = String::new();
+        let _ = stderr.read_to_string(&mut err);
+        if let Some(c) = child_slot.lock().unwrap().as_mut() {
+            let _ = c.wait();
+        }
+        let msg = if ex.len() == 0 { Some(explain_error(&err, false)) } else { None };
+        let _ = tx.send(LiveMsg::End(msg));
+        repaint();
+    });
+    job
 }
 
 // ---- Demo data -------------------------------------------------------------------

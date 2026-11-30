@@ -43,6 +43,25 @@ impl Channel {
         Channel { initial, edges, cum_high, blocks: Vec::new() }
     }
 
+    /// Appends an edge after all existing ones (live capture).
+    pub fn push_edge(&mut self, e: u64) {
+        let k = self.edges.len();
+        let h = self.high_before_k(e, k);
+        self.cum_high.push(h);
+        self.edges.push(e);
+    }
+
+    /// Extends the block index with the full blocks now covered by `len` samples
+    /// (live capture). All edges before `len` must already have been pushed.
+    pub fn extend_blocks(&mut self, len: u64) {
+        let mut k = self.blocks.last().map_or(0, |b| b.0 as usize);
+        while (self.blocks.len() as u64) * BLOCK <= len {
+            let s = self.blocks.len() as u64 * BLOCK;
+            k = self.lower_bound_from(k, s);
+            self.blocks.push((k as u64, self.high_before_k(s, k)));
+        }
+    }
+
     /// Builds the block index for a capture of `len` samples.
     pub fn build_blocks(&mut self, len: u64) {
         let n = len.div_ceil(BLOCK) as usize;
@@ -166,6 +185,45 @@ impl Channel {
     }
 }
 
+/// Extracts edges from a stream of raw 1-byte samples (bit n = channel n),
+/// chunk after chunk.
+#[derive(Default)]
+pub struct EdgeExtractor {
+    prev: Option<u8>,
+    pos: u64,
+}
+
+impl EdgeExtractor {
+    /// Feeds a chunk, appending edge indices to `out[ch]`. Returns the very first
+    /// sample of the stream (only on the call that sees it).
+    pub fn feed(&mut self, data: &[u8], out: &mut [Vec<u64>]) -> Option<u8> {
+        let (mut prev, skip, first) = match self.prev {
+            Some(p) => (p, 0, None),
+            None => match data.first() {
+                Some(&b) => (b, 1, Some(b)),
+                None => return None,
+            },
+        };
+        for (i, &b) in data.iter().enumerate().skip(skip) {
+            let mut diff = b ^ prev;
+            while diff != 0 {
+                let ch = diff.trailing_zeros() as usize;
+                out[ch].push(self.pos + i as u64);
+                diff &= diff - 1;
+            }
+            prev = b;
+        }
+        self.prev = Some(prev);
+        self.pos += data.len() as u64;
+        first
+    }
+
+    /// Samples consumed so far.
+    pub fn len(&self) -> u64 {
+        self.pos
+    }
+}
+
 /// Result of `Channel::scan_columns` for one column.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Column {
@@ -188,22 +246,40 @@ impl Capture {
     /// Builds the channels from raw 1-byte samples (bit n = channel n).
     /// A single pass over the data: each byte is compared with the previous one.
     pub fn from_samples(rate: f64, data: &[u8]) -> Self {
-        let initial: Vec<bool> = (0..CHANNELS).map(|ch| data.first().is_some_and(|b| b & (1 << ch) != 0)).collect();
         let mut edges: Vec<Vec<u64>> = vec![Vec::new(); CHANNELS];
-        if let Some(&first) = data.first() {
-            let mut prev = first;
-            for (i, &b) in data.iter().enumerate().skip(1) {
-                let mut diff = b ^ prev;
-                while diff != 0 {
-                    let ch = diff.trailing_zeros() as usize;
-                    edges[ch].push(i as u64);
-                    diff &= diff - 1;
-                }
-                prev = b;
-            }
-        }
-        let channels = initial.into_iter().zip(edges).map(|(i, e)| Channel::new(i, e)).collect();
+        let first = EdgeExtractor::default().feed(data, &mut edges).unwrap_or(0);
+        let channels = edges.into_iter().enumerate().map(|(ch, e)| Channel::new(first & (1 << ch) != 0, e)).collect();
         Capture::new(rate, data.len() as u64, channels)
+    }
+
+    /// An empty capture that grows with `append` (live capture).
+    pub fn live(rate: f64, first: u8) -> Self {
+        let channels = (0..CHANNELS).map(|ch| Channel::new(first & (1 << ch) != 0, Vec::new())).collect();
+        Capture { rate, len: 0, channels }
+    }
+
+    /// Appends new edges (from an `EdgeExtractor`) and grows the capture to `len` samples.
+    pub fn append(&mut self, len: u64, edges: Vec<Vec<u64>>) {
+        for (ch, new) in self.channels.iter_mut().zip(edges) {
+            for e in new {
+                ch.push_edge(e);
+            }
+            ch.extend_blocks(len);
+        }
+        self.len = len;
+    }
+
+    /// Rebuilds the block index including the last partial block (end of a live capture).
+    pub fn finish(&mut self) {
+        let len = self.len;
+        for ch in &mut self.channels {
+            ch.build_blocks(len);
+        }
+    }
+
+    /// Total number of stored edges (memory use is ~16 bytes per edge).
+    pub fn edge_count(&self) -> usize {
+        self.channels.iter().map(|c| c.edges.len()).sum()
     }
 
     /// Creates the capture and builds the block index of every channel.
@@ -382,6 +458,36 @@ mod tests {
                 assert_eq!(x.level, y.level);
             }
         }
+    }
+
+    #[test]
+    fn live_append_matches_batch() {
+        // The same data fed in uneven chunks must give the same capture as a batch.
+        let data: Vec<u8> = (0..20_000u32).map(|i| ((i * 7919 % 13 < 5) as u8) | (((i / 300) % 2) as u8) << 3).collect();
+        let batch = Capture::from_samples(1e6, &data);
+        let mut ex = EdgeExtractor::default();
+        let mut live: Option<Capture> = None;
+        for chunk in data.chunks(1777) {
+            let mut edges = vec![Vec::new(); CHANNELS];
+            if let Some(first) = ex.feed(chunk, &mut edges) {
+                live = Some(Capture::live(1e6, first));
+            }
+            live.as_mut().unwrap().append(ex.len(), edges);
+        }
+        let mut live = live.unwrap();
+        // Block index while growing (full blocks only) matches the batch one.
+        for ch in [0, 3] {
+            let blk: Vec<usize> = (0..=19).collect();
+            assert_eq!(live.channels[ch].scan_blocks(&blk), batch.channels[ch].scan_blocks(&blk));
+        }
+        live.finish();
+        assert_eq!(live.len, batch.len);
+        for (a, b) in live.channels.iter().zip(&batch.channels) {
+            assert_eq!(a.initial, b.initial);
+            assert_eq!(a.edges, b.edges);
+            assert_eq!(a.high_samples(0, live.len), b.high_samples(0, batch.len));
+        }
+        assert_eq!(live.channels[0].scan_blocks(&[0, 19, 20]), batch.channels[0].scan_blocks(&[0, 19, 20]));
     }
 
     #[test]
