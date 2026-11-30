@@ -283,6 +283,19 @@ impl App {
         });
         let color = if self.error { Color32::from_rgb(0xEB, 0x57, 0x57) } else { Color32::from_gray(160) };
         ui.label(RichText::new(&self.status).color(color));
+        // In attesa del trigger: spiega perche' potrebbe non arrivare mai.
+        if let (Some(job), Some((ch, e))) = (&self.job, self.trigger) {
+            if job.progress() == 0.0 {
+                let dir = if e == Edge::Rising { "salga (basso → alto)" } else { "scenda (alto → basso)" };
+                ui.label(
+                    RichText::new(format!(
+                        "⏳ La cattura parte quando {} {dir}. Se è già in quello stato (macchina già avviata) o la sonda non è collegata, non parte: premi Annulla e scegli Trigger «Nessuno».",
+                        self.channels[ch].name
+                    ))
+                    .color(Color32::from_rgb(0xF2, 0xC9, 0x4C)),
+                );
+            }
+        }
     }
 
     // ---- Canali -----------------------------------------------------------------------
