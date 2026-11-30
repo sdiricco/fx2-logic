@@ -1,30 +1,30 @@
-//! Analisi dei segnali digitali.
+//! Digital signal analysis.
 //!
-//! Una cattura non tiene i campioni grezzi ma solo, per ogni canale, il livello
-//! iniziale e la lista dei fronti (indici dei campioni in cui il livello cambia).
-//! Per segnali come un PWM a 20 kHz e' qualche migliaio di volte piu' compatto,
-//! e tutte le query (livello in un punto, fronti in un intervallo) diventano
-//! ricerche binarie: e' questo che rende veloce il disegno a qualsiasi zoom.
+//! A capture does not keep raw samples: for each channel it stores the initial
+//! level and the list of edges (sample indices where the level changes). For
+//! signals such as a 20 kHz PWM this is orders of magnitude more compact, and
+//! every query (level at a point, edges in a range, high time in a range) becomes
+//! a binary search. That is what keeps rendering fast at any zoom level.
 
 pub const CHANNELS: usize = 8;
 
-/// Campioni per blocco dell'indice a blocchi (vedi `Channel::build_blocks`).
+/// Samples per block of the block index (see `Channel::build_blocks`).
 pub const BLOCK: u64 = 1024;
 
-/// Un canale digitale come livello iniziale + fronti.
+/// A digital channel stored as initial level + edges.
 #[derive(Clone, Debug, Default)]
 pub struct Channel {
-    /// Livello del campione 0.
+    /// Level of sample 0.
     pub initial: bool,
-    /// Indici (ordinati) dei campioni in cui il livello cambia: dal campione
-    /// `edges[i]` in poi il livello e' quello nuovo.
+    /// Sorted sample indices where the level changes: from sample `edges[i]`
+    /// onwards the level is the new one.
     pub edges: Vec<u64>,
-    /// `cum_high[k]` = campioni alti prima di `edges[k]`. Con questa somma il tempo
-    /// alto in qualsiasi intervallo costa due ricerche binarie, non un giro sui fronti.
+    /// `cum_high[k]` = high samples before `edges[k]`. With these prefix sums the
+    /// high time of any range costs two binary searches instead of an edge walk.
     cum_high: Vec<u64>,
-    /// Indice a blocchi: per ogni confine `i * BLOCK` (fronti prima, campioni alti prima).
-    /// E' piccolo (16 byte ogni 1024 campioni) e sta in cache: a zoom largo il disegno
-    /// legge solo questo, senza toccare la lista dei fronti.
+    /// Block index: for each boundary `i * BLOCK`, (edges before, high samples before).
+    /// It is small (16 bytes per 1024 samples) and cache friendly: when zoomed far
+    /// out, rendering reads only this and never touches the edge list.
     blocks: Vec<(u64, u64)>,
 }
 
@@ -43,7 +43,7 @@ impl Channel {
         Channel { initial, edges, cum_high, blocks: Vec::new() }
     }
 
-    /// Costruisce l'indice a blocchi per una cattura di `len` campioni.
+    /// Builds the block index for a capture of `len` samples.
     pub fn build_blocks(&mut self, len: u64) {
         let n = len.div_ceil(BLOCK) as usize;
         let mut blocks = Vec::with_capacity(n + 1);
@@ -56,9 +56,9 @@ impl Channel {
         self.blocks = blocks;
     }
 
-    /// Come `scan_columns`, ma con confini espressi in blocchi (`BLOCK` campioni):
-    /// solo letture dall'indice, nessuna ricerca. Un fronte esattamente sul confine
-    /// rende "piena" la colonna: a questo zoom e' meno di un pixel.
+    /// Like `scan_columns`, with bounds expressed in blocks (`BLOCK` samples): index
+    /// lookups only, no searching. An edge exactly on a boundary marks the column
+    /// as busy; at this zoom level that is less than a pixel.
     pub fn scan_blocks(&self, bounds: &[usize]) -> Vec<Column> {
         bounds
             .windows(2)
@@ -76,37 +76,37 @@ impl Channel {
         !self.blocks.is_empty()
     }
 
-    /// Campioni alti in `[0, s)`.
+    /// High samples in `[0, s)`.
     #[inline]
     fn high_before(&self, s: u64) -> u64 {
         self.high_before_k(s, self.edges.partition_point(|&e| e < s))
     }
 
-    /// Come `high_before`, con `k` = numero di fronti < `s` gia' noto.
+    /// Like `high_before`, with `k` = number of edges < `s` already known.
     #[inline]
     fn high_before_k(&self, s: u64, k: usize) -> u64 {
         if k == 0 {
             return if self.initial { s } else { 0 };
         }
         let e = self.edges[k - 1];
-        // Livello dopo il fronte k-1.
+        // Level after edge k-1.
         let level = self.initial ^ ((k - 1) % 2 == 0);
         self.cum_high[k - 1] + if level { s - e } else { 0 }
     }
 
-    /// Numero di fronti con indice <= `s`.
+    /// Number of edges with index <= `s`.
     #[inline]
     pub fn edges_upto(&self, s: u64) -> usize {
         self.edges.partition_point(|&e| e <= s)
     }
 
-    /// Livello al campione `s`.
+    /// Level at sample `s`.
     #[inline]
     pub fn level_at(&self, s: u64) -> bool {
         self.initial ^ (self.edges_upto(s) % 2 == 1)
     }
 
-    /// Fronti con indice in `[a, b)`.
+    /// Edges with index in `[a, b)`.
     #[inline]
     pub fn edges_in(&self, a: u64, b: u64) -> &[u64] {
         let i = self.edges.partition_point(|&e| e < a);
@@ -114,7 +114,7 @@ impl Channel {
         &self.edges[i..j.max(i)]
     }
 
-    /// Campioni a livello alto in `[a, b)`.
+    /// High samples in `[a, b)`.
     pub fn high_samples(&self, a: u64, b: u64) -> u64 {
         if b <= a {
             return 0;
@@ -122,8 +122,8 @@ impl Channel {
         self.high_before(b) - self.high_before(a)
     }
 
-    /// Numero di fronti < `s`, cercando da `from` in avanti con ricerca esponenziale.
-    /// Per query in ordine crescente costa O(log(fronti saltati)), non O(log(tutti)).
+    /// Number of edges < `s`, searching forward from `from` with exponential search.
+    /// For increasing queries this costs O(log(edges skipped)), not O(log(all)).
     #[inline]
     pub fn lower_bound_from(&self, from: usize, s: u64) -> usize {
         let e = &self.edges;
@@ -131,7 +131,7 @@ impl Channel {
         if from >= n || e[from] >= s {
             return from;
         }
-        let (mut lo, mut step) = (from, 1usize); // invariante: e[lo] < s
+        let (mut lo, mut step) = (from, 1usize); // invariant: e[lo] < s
         let mut hi = from + 1;
         while hi < n && e[hi] < s {
             lo = hi;
@@ -142,19 +142,19 @@ impl Channel {
         lo + 1 + e[lo + 1..hi].partition_point(|&x| x < s)
     }
 
-    /// Analisi per colonne di pixel: `bounds` sono i confini (crescenti) in campioni,
-    /// una colonna per ogni coppia consecutiva. Per ogni colonna: fronti interni,
-    /// livello all'inizio e campioni alti.
+    /// Per-pixel-column analysis: `bounds` are increasing sample boundaries, one
+    /// column per consecutive pair. For each column: inner edges, level at the
+    /// start and high samples.
     pub fn scan_columns(&self, bounds: &[u64]) -> Vec<Column> {
         let mut out = Vec::with_capacity(bounds.len().saturating_sub(1));
         let mut k = 0usize;
         for w in bounds.windows(2) {
             let (a, b) = (w[0], w[1].max(w[0]));
-            let ka = self.lower_bound_from(k, a + 1); // fronti <= a
-            let kb = self.lower_bound_from(ka, b); // fronti < b
+            let ka = self.lower_bound_from(k, a + 1); // edges <= a
+            let kb = self.lower_bound_from(ka, b); // edges < b
             let level = self.initial ^ (ka % 2 == 1);
             let high = if b > a {
-                let ka0 = self.lower_bound_from(k, a); // fronti < a
+                let ka0 = self.lower_bound_from(k, a); // edges < a
                 self.high_before_k(b, kb) - self.high_before_k(a, ka0)
             } else {
                 0
@@ -166,7 +166,7 @@ impl Channel {
     }
 }
 
-/// Risultato di `Channel::scan_columns` per una colonna.
+/// Result of `Channel::scan_columns` for one column.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Column {
     pub edges: usize,
@@ -174,19 +174,19 @@ pub struct Column {
     pub high: u64,
 }
 
-/// Una cattura completa.
+/// A complete capture.
 #[derive(Clone, Debug, Default)]
 pub struct Capture {
-    /// Frequenza di campionamento (Hz).
+    /// Sample rate (Hz).
     pub rate: f64,
-    /// Numero di campioni.
+    /// Number of samples.
     pub len: u64,
     pub channels: Vec<Channel>,
 }
 
 impl Capture {
-    /// Costruisce i canali da campioni grezzi a 1 byte (bit n = canale n).
-    /// Un solo passaggio sui dati: confronta ogni byte col precedente.
+    /// Builds the channels from raw 1-byte samples (bit n = channel n).
+    /// A single pass over the data: each byte is compared with the previous one.
     pub fn from_samples(rate: f64, data: &[u8]) -> Self {
         let initial: Vec<bool> = (0..CHANNELS).map(|ch| data.first().is_some_and(|b| b & (1 << ch) != 0)).collect();
         let mut edges: Vec<Vec<u64>> = vec![Vec::new(); CHANNELS];
@@ -206,7 +206,7 @@ impl Capture {
         Capture::new(rate, data.len() as u64, channels)
     }
 
-    /// Crea la cattura e costruisce gli indici a blocchi di tutti i canali.
+    /// Creates the capture and builds the block index of every channel.
     pub fn new(rate: f64, len: u64, mut channels: Vec<Channel>) -> Self {
         channels.resize(CHANNELS, Channel::default());
         for ch in &mut channels {
@@ -220,21 +220,21 @@ impl Capture {
     }
 }
 
-/// Misure di un canale su un intervallo.
+/// Measurements of a channel over a range.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Stats {
-    /// Numero di fronti nell'intervallo.
+    /// Number of edges in the range.
     pub edges: usize,
-    /// `Some(livello)` se il segnale non cambia mai nell'intervallo.
+    /// `Some(level)` if the signal never changes in the range.
     pub constant: Option<bool>,
-    /// Frequenza media (Hz), dai fronti di salita.
+    /// Average frequency (Hz), from rising edges.
     pub freq: Option<f64>,
-    /// Duty cycle 0..1, sui periodi completi (o sull'intervallo se < 2 periodi).
+    /// Duty cycle 0..1, over whole periods (or over the range if < 2 periods).
     pub duty: f64,
-    /// Periodo minimo / massimo (s), per vedere il jitter.
+    /// Minimum / maximum period (s), to spot jitter.
     pub period_min: Option<f64>,
     pub period_max: Option<f64>,
-    /// Durata media dell'impulso alto (s).
+    /// Average high pulse width (s).
     pub high_width: Option<f64>,
 }
 
@@ -251,22 +251,22 @@ pub fn stats(ch: &Channel, rate: f64, a: u64, b: u64) -> Stats {
         return st;
     }
 
-    // Indici dei fronti nell'intervallo: tutto con aritmetica sugli indici e
-    // ricerche binarie, senza scorrere i fronti (veloce anche con milioni di fronti).
+    // Edge indices of the range: index arithmetic and binary searches only, no
+    // edge walk (fast even with millions of edges).
     let i = ch.edges.partition_point(|&e| e < a + 1);
     let j = ch.edges.partition_point(|&e| e < b);
-    // Il fronte k e' di salita se initial ^ (k pari).
+    // Edge k is rising if initial ^ (k is even).
     let is_rise = |k: usize| ch.initial ^ (k % 2 == 0);
     let k0 = if is_rise(i) { i } else { i + 1 };
     let k1 = if j > 0 && is_rise(j - 1) { j - 1 } else { j.saturating_sub(2) };
     if k0 < j && k1 < j && k1 > k0 {
-        let n = ((k1 - k0) / 2) as f64; // periodi completi
+        let n = ((k1 - k0) / 2) as f64; // whole periods
         let (first, last) = (ch.edges[k0], ch.edges[k1]);
         let high = ch.high_samples(first, last);
         st.freq = Some(n * rate / (last - first) as f64);
         st.duty = high as f64 / (last - first) as f64;
         st.high_width = Some(high as f64 / n / rate);
-        // Jitter: solo se i periodi non sono troppi da scorrere.
+        // Jitter: only when there are not too many periods to walk.
         if k1 - k0 <= 400_000 {
             let (mut pmin, mut pmax) = (u64::MAX, 0);
             let mut k = k0;
@@ -285,8 +285,8 @@ pub fn stats(ch: &Channel, rate: f64, a: u64, b: u64) -> Stats {
     st
 }
 
-/// Duty cycle nel tempo: un punto (tempo in s, duty in %) per ogni finestra.
-/// Costo proporzionale ai fronti, quindi veloce anche su catture lunghe.
+/// Duty cycle over time: one point (time in s, duty in %) per window.
+/// Each window costs two binary searches, so long captures stay fast.
 pub fn duty_series(ch: &Channel, rate: f64, len: u64, window_s: f64) -> Vec<[f64; 2]> {
     let w = ((window_s * rate) as u64).max(1);
     let mut out = Vec::with_capacity((len / w + 1) as usize);
@@ -300,46 +300,12 @@ pub fn duty_series(ch: &Channel, rate: f64, len: u64, window_s: f64) -> Vec<[f64
     out
 }
 
-/// Campioni in cui due canali sono alti insieme in `[a, b)`.
-/// Serve per i ponti H: avanti e indietro non devono mai essere attivi insieme.
-pub fn overlap_samples(x: &Channel, y: &Channel, a: u64, b: u64) -> u64 {
-    if b <= a {
-        return 0;
-    }
-    let ex = x.edges_in(a + 1, b);
-    let ey = y.edges_in(a + 1, b);
-    let (mut lx, mut ly) = (x.level_at(a), y.level_at(a));
-    let (mut i, mut j) = (0, 0);
-    let mut pos = a;
-    let mut total = 0;
-    loop {
-        let nx = ex.get(i).copied().unwrap_or(b);
-        let ny = ey.get(j).copied().unwrap_or(b);
-        let next = nx.min(ny);
-        if lx && ly {
-            total += next - pos;
-        }
-        if next >= b {
-            break;
-        }
-        pos = next;
-        if nx == next {
-            lx = !lx;
-            i += 1;
-        }
-        if ny == next {
-            ly = !ly;
-            j += 1;
-        }
-    }
-    total
-}
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    /// PWM su un canale: periodo `p` campioni, `h` campioni alti, `n` periodi.
+    /// PWM on one channel: period `p` samples, `h` high samples, `n` periods.
     fn pwm_samples(p: usize, h: usize, n: usize, bit: u8) -> Vec<u8> {
         (0..p * n).map(|i| if i % p < h { 1 << bit } else { 0 }).collect()
     }
@@ -363,7 +329,7 @@ mod tests {
         assert_eq!(levels, vec![false, true, true, false, false, true]);
         assert_eq!(ch.high_samples(0, 6), 3);
         assert_eq!(ch.high_samples(2, 5), 1);
-        // Colonne [0,2) [2,4) [4,6): fronti interni, livello iniziale, campioni alti.
+        // Columns [0,2) [2,4) [4,6): inner edges, initial level, high samples.
         let cols = ch.scan_columns(&[0, 2, 4, 6]);
         assert_eq!(cols[0], Column { edges: 1, level: false, high: 1 });
         assert_eq!(cols[1], Column { edges: 1, level: true, high: 1 });
@@ -410,7 +376,7 @@ mod tests {
         let smp: Vec<u64> = blk.iter().map(|&b| b as u64 * BLOCK).collect();
         for (x, y) in ch.scan_blocks(&blk).iter().zip(ch.scan_columns(&smp)) {
             assert_eq!(x.high, y.high);
-            // Il livello conta solo per le colonne senza fronti.
+            // The level only matters for columns without edges.
             if x.edges == 0 {
                 assert_eq!(y.edges, 0);
                 assert_eq!(x.level, y.level);
@@ -420,7 +386,7 @@ mod tests {
 
     #[test]
     fn pwm_stats() {
-        // 20 kHz a 4 MHz = 200 campioni di periodo, duty 57,5% = 115 campioni.
+        // 20 kHz at 4 MHz = 200-sample period, 57.5% duty = 115 samples.
         let data = pwm_samples(200, 115, 50, 0);
         let c = Capture::from_samples(4e6, &data);
         let st = stats(&c.channels[0], c.rate, 0, c.len);
@@ -443,7 +409,7 @@ mod tests {
 
     #[test]
     fn duty_series_follows_ramp() {
-        // Due tratti: duty 25% poi 75%.
+        // Two sections: 25% duty, then 75%.
         let mut data = pwm_samples(100, 25, 100, 0);
         data.extend(pwm_samples(100, 75, 100, 0));
         let c = Capture::from_samples(1e6, &data);
@@ -453,13 +419,13 @@ mod tests {
         assert!((s[19][1] - 75.0).abs() < 1e-9);
     }
 
-    /// Prestazioni: 10 milioni di fronti (clock a 1 MHz per 5 s a 24 MHz).
-    /// Misure e un "frame" di 2400 colonne devono restare nell'ordine dei ms.
+    /// Performance: 10 million edges (1 MHz clock for 5 s at 24 MHz).
+    /// Measurements and a 2400-column "frame" must stay well under a millisecond.
     #[test]
     fn big_capture_is_fast() {
         let rate = 24e6;
         let len = 120_000_000u64;
-        let edges: Vec<u64> = (1..10_000_000u64).map(|k| k * 12).collect(); // periodo 24, duty 50%
+        let edges: Vec<u64> = (1..10_000_000u64).map(|k| k * 12).collect(); // period 24, 50% duty
         let ch = Channel::new(true, edges);
         let t = std::time::Instant::now();
         let st = stats(&ch, rate, 0, len);
@@ -476,26 +442,16 @@ mod tests {
         let t_frame = t.elapsed();
         assert_eq!(cols.len(), 2400);
         assert!(cols.iter().all(|c| c.edges > 0));
-        // Il duty di ogni colonna e' 50%.
+        // Every column has 50% duty.
         for (w, c) in bounds.windows(2).zip(&cols) {
             let col_len = ((w[1] - w[0]) as u64 * BLOCK) as f64;
             assert!((c.high as f64 / col_len - 0.5).abs() < 0.01);
         }
-        eprintln!("misure: {t_stats:?}, frame: {t_frame:?}");
+        eprintln!("stats: {t_stats:?}, frame: {t_frame:?}");
         if !cfg!(debug_assertions) {
-            assert!(t_stats.as_millis() < 50, "misure lente: {t_stats:?}");
-            assert!(t_frame.as_micros() < 500, "frame lento: {t_frame:?}");
+            assert!(t_stats.as_millis() < 50, "slow stats: {t_stats:?}");
+            assert!(t_frame.as_micros() < 500, "slow frame: {t_frame:?}");
         }
     }
 
-    #[test]
-    fn overlap() {
-        // canale 0 alto in [2,6), canale 1 alto in [4,8)
-        let data: Vec<u8> = (0..10u8)
-            .map(|i| (((2..6).contains(&i)) as u8) | ((((4..8).contains(&i)) as u8) << 1))
-            .collect();
-        let c = Capture::from_samples(1.0, &data);
-        assert_eq!(overlap_samples(&c.channels[0], &c.channels[1], 0, 10), 2);
-        assert_eq!(overlap_samples(&c.channels[0], &c.channels[2], 0, 10), 0);
-    }
 }

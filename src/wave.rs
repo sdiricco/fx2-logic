@@ -1,11 +1,11 @@
-//! Vista delle forme d'onda.
+//! Waveform view.
 //!
-//! Il costo del disegno non dipende dalla lunghezza della cattura:
-//! - se nell'area visibile ci sono pochi fronti (meno di 2 per pixel) si disegnano
-//!   esattamente, uno per uno;
-//! - altrimenti ogni colonna di pixel chiede "quanti fronti ho?" con due ricerche
-//!   binarie e le colonne uguali vicine si uniscono in un solo segmento o blocco.
-//! In entrambi i casi sono al massimo qualche migliaio di forme per canale.
+//! Drawing cost does not depend on the capture length:
+//! - with few edges in view (fewer than 2 per pixel) every edge is drawn exactly;
+//! - otherwise each pixel column asks "how many edges and how much high time do I
+//!   have?" through the channel indexes, and neighbouring identical columns are
+//!   merged into one segment or block.
+//! Either way it is at most a few thousand shapes per channel.
 
 use crate::analysis::{Capture, Column, BLOCK};
 use egui::{Align2, Color32, FontId, Pos2, Rect, Sense, Shape, Stroke, StrokeKind, Vec2};
@@ -27,12 +27,12 @@ pub const COLORS: [Color32; 8] = [
 const CURSOR_A: Color32 = Color32::from_rgb(0xFF, 0xD1, 0x66);
 const CURSOR_B: Color32 = Color32::from_rgb(0x66, 0xE0, 0xFF);
 
-/// Finestra visibile: campione al bordo sinistro e campioni per pixel.
+/// Visible window: sample at the left edge and samples per pixel.
 #[derive(Clone, Copy, Debug)]
 pub struct View {
     pub start: f64,
     pub spp: f64,
-    /// Larghezza dell'area dei segnali all'ultimo disegno (px).
+    /// Width of the signal area at the last draw (px).
     pub width: f32,
 }
 
@@ -50,7 +50,7 @@ impl View {
     pub fn end(&self) -> f64 {
         self.start + self.width as f64 * self.spp
     }
-    /// Zoom mantenendo fermo il campione sotto `x` (px dal bordo sinistro).
+    /// Zooms keeping the sample under `x` (px from the left edge) fixed.
     pub fn zoom_at(&mut self, factor: f64, x: f32, len: u64) {
         let s = self.start + x as f64 * self.spp;
         let max_spp = (len as f64 / self.width.max(1.0) as f64) * 1.5;
@@ -67,7 +67,7 @@ impl View {
         let margin = vis * 0.25;
         self.start = self.start.clamp(-margin, (len as f64 - vis + margin).max(-margin));
     }
-    /// Intervallo visibile in campioni interi, limitato alla cattura.
+    /// Visible range in whole samples, clamped to the capture.
     pub fn sample_range(&self, len: u64) -> (u64, u64) {
         let a = self.start.max(0.0).floor() as u64;
         let b = (self.end().ceil().max(0.0) as u64).min(len);
@@ -75,7 +75,7 @@ impl View {
     }
 }
 
-/// Riga da mostrare: indice del canale, nome, colore.
+/// A row to display: channel index, name, colour.
 pub struct Row<'a> {
     pub ch: usize,
     pub name: &'a str,
@@ -89,7 +89,7 @@ pub struct Cursors {
     pub hover: Option<f64>,
 }
 
-/// Passo "tondo" (1, 2, 5 x 10^k) vicino a `raw`.
+/// A "round" step (1, 2, 5 x 10^k) close to `raw`.
 pub fn nice_step(raw: f64) -> f64 {
     let exp = raw.log10().floor();
     let base = 10f64.powf(exp);
@@ -98,7 +98,7 @@ pub fn nice_step(raw: f64) -> f64 {
     n * base
 }
 
-/// Tempo con l'unita' giusta.
+/// Time with a suitable unit.
 pub fn fmt_time(t: f64) -> String {
     let a = t.abs();
     if a == 0.0 {
@@ -122,8 +122,8 @@ fn trim(s: String) -> String {
     }
 }
 
-/// Etichetta del righello: unita' e decimali scelti dal passo, cosi' tacche
-/// vicine non hanno mai la stessa scritta.
+/// Ruler label: unit and decimals are chosen from the step, so neighbouring
+/// ticks never show the same text.
 pub fn fmt_tick(t: f64, step: f64) -> String {
     if t.abs() < step * 1e-6 {
         return "0".into();
@@ -144,7 +144,7 @@ pub fn fmt_freq(f: f64) -> String {
     }
 }
 
-/// Disegna e gestisce zoom, spostamento e cursori. Ritorna true se la vista e' cambiata.
+/// Draws the view and handles zoom, pan and cursors. Returns true if the view changed.
 pub fn show(ui: &mut egui::Ui, cap: &Capture, view: &mut View, rows: &[Row], cur: &mut Cursors) -> bool {
     let avail = ui.available_size();
     let height = (RULER_H + rows.len() as f32 * ROW_H).max(avail.y);
@@ -155,12 +155,12 @@ pub fn show(ui: &mut egui::Ui, cap: &Capture, view: &mut View, rows: &[Row], cur
     let before = (view.start, view.spp);
     let len = cap.len;
 
-    // ---- Interazione --------------------------------------------------------
+    // ---- Interaction ---------------------------------------------------------
     let pointer = resp.hover_pos().filter(|p| p.x >= plot.left());
     if let Some(p) = pointer {
         let x = p.x - plot.left();
         let (scroll, zoom) = ui.input(|i| (i.smooth_scroll_delta, i.zoom_delta()));
-        // Rotella / due dita in verticale = zoom, in orizzontale = spostamento.
+        // Wheel / two-finger vertical = zoom, horizontal = pan.
         if scroll.y != 0.0 {
             view.zoom_at((-scroll.y as f64 * 0.004).exp(), x, len);
         }
@@ -190,7 +190,7 @@ pub fn show(ui: &mut egui::Ui, cap: &Capture, view: &mut View, rows: &[Row], cur
         }
     }
 
-    // ---- Sfondo, righello, griglia -------------------------------------------
+    // ---- Background, ruler, grid ---------------------------------------------
     let bg = Color32::from_rgb(0x14, 0x17, 0x1c);
     painter.rect_filled(rect, 0.0, bg);
     painter.rect_filled(Rect::from_min_max(rect.min, Pos2::new(plot.left(), rect.bottom())), 0.0, Color32::from_rgb(0x1b, 0x1f, 0x26));
@@ -217,7 +217,7 @@ pub fn show(ui: &mut egui::Ui, cap: &Capture, view: &mut View, rows: &[Row], cur
         }
         t += step_s;
     }
-    // Fine cattura.
+    // Capture boundaries.
     for s in [0.0, len as f64] {
         let x = x_of(s);
         if x >= plot.left() && x <= plot.right() {
@@ -225,7 +225,7 @@ pub fn show(ui: &mut egui::Ui, cap: &Capture, view: &mut View, rows: &[Row], cur
         }
     }
 
-    // ---- Segnali ------------------------------------------------------------------
+    // ---- Signals -------------------------------------------------------------------
     let (va, vb) = view.sample_range(len);
     for (i, row) in rows.iter().enumerate() {
         let top = rect.top() + RULER_H + i as f32 * ROW_H;
@@ -233,20 +233,17 @@ pub fn show(ui: &mut egui::Ui, cap: &Capture, view: &mut View, rows: &[Row], cur
         let y_lo = top + ROW_H - 9.0;
         painter.hline(rect.left()..=rect.right(), top + ROW_H, Stroke::new(1.0, Color32::from_rgb(0x22, 0x26, 0x2d)));
         painter.text(Pos2::new(rect.left() + 10.0, top + ROW_H / 2.0), Align2::LEFT_CENTER, row.name, FontId::proportional(13.0), row.color);
-        painter.text(
-            Pos2::new(plot.left() - 8.0, top + ROW_H / 2.0),
-            Align2::RIGHT_CENTER,
-            format!("D{}", row.ch),
-            FontId::monospace(11.0),
-            Color32::from_gray(110),
-        );
+        let tag = format!("D{}", row.ch);
+        if row.name != tag {
+            painter.text(Pos2::new(plot.left() - 8.0, top + ROW_H / 2.0), Align2::RIGHT_CENTER, tag, FontId::monospace(11.0), Color32::from_gray(110));
+        }
         if vb <= va {
             continue;
         }
         draw_channel(&painter, cap, row, view, plot, va, vb, y_hi, y_lo);
     }
 
-    // ---- Cursori --------------------------------------------------------------------
+    // ---- Cursors ---------------------------------------------------------------------
     let cursor_line = |s: f64, color: Color32, label: &str| {
         let x = x_of(s);
         if x >= plot.left() && x <= plot.right() {
@@ -280,7 +277,7 @@ fn draw_channel(painter: &egui::Painter, cap: &Capture, row: &Row, view: &View, 
     let vis = ch.edges_in(va + 1, vb);
 
     if (vis.len() as f32) < view.width * 2.0 {
-        // Pochi fronti: disegno esatto.
+        // Few edges: exact drawing.
         let mut level = ch.level_at(va);
         let mut pts = Vec::with_capacity(vis.len() * 2 + 2);
         pts.push(Pos2::new(x_start, y(level)));
@@ -295,15 +292,15 @@ fn draw_channel(painter: &egui::Painter, cap: &Capture, row: &Row, view: &View, 
         return;
     }
 
-    // Molti fronti: una colonna di pixel alla volta, colonne uguali unite.
+    // Many edges: one pixel column at a time, identical columns merged.
     #[derive(PartialEq, Clone, Copy)]
     enum Col {
         Low,
         High,
         Busy,
     }
-    // Nei blocchi densi l'altezza del riempimento e' il duty della colonna: a zoom
-    // largo si vede la rampa. Il duty costa due ricerche binarie (somme prefisse).
+    // In dense blocks the fill height is the column's duty cycle, so ramps are
+    // visible when zoomed out. The duty comes from prefix sums (no edge walk).
     let envelope = row.color.gamma_multiply(0.12);
     let fill = row.color.gamma_multiply(0.55);
     let span = y_lo - y_hi;
@@ -311,7 +308,7 @@ fn draw_channel(painter: &egui::Painter, cap: &Capture, row: &Row, view: &View, 
     let px0 = (x_start - plot.left()).floor() as i64;
     let px1 = (x_end - plot.left()).ceil() as i64;
     let bound = |px: i64| (view.start + px as f64 * view.spp).clamp(va as f64, vb as f64) as u64;
-    // Zoom molto largo: confini arrotondati ai blocchi e solo letture dall'indice.
+    // Far zoomed out: bounds snapped to blocks, reads from the block index only.
     let use_blocks = ch.has_blocks() && view.spp >= 4.0 * BLOCK as f64;
     let (bounds, cols): (Vec<u64>, Vec<Column>) = if use_blocks {
         let blk: Vec<usize> = (px0..=px1).map(|px| ((bound(px) + BLOCK / 2) / BLOCK) as usize).collect();

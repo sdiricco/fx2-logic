@@ -1,6 +1,6 @@
-//! FX2 Logic: analizzatore di stati logici per i logic analyzer economici con
-//! chip Cypress FX2 (cloni Saleae a 8 canali, 24 MHz). L'acquisizione passa da
-//! sigrok-cli (driver fx2lafw); analisi e grafica sono nostre.
+//! FX2 Logic: a logic analyzer front-end for cheap Cypress FX2 based devices
+//! (8-channel, 24 MHz Saleae clones). Acquisition goes through sigrok-cli
+//! (fx2lafw driver); analysis and rendering are our own.
 
 mod analysis;
 mod app;

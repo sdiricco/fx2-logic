@@ -1,6 +1,6 @@
-//! Finestra principale.
+//! Main window.
 
-use crate::analysis::{duty_series, overlap_samples, stats, Capture, Stats, CHANNELS};
+use crate::analysis::{duty_series, stats, Capture, Stats, CHANNELS};
 use crate::capture::{self, CaptureJob, CaptureRequest, Edge, RATES};
 use crate::wave::{self, fmt_freq, fmt_time, Cursors, Row, View, COLORS};
 use egui::{Color32, RichText};
@@ -22,12 +22,6 @@ enum Tab {
     Ramp,
 }
 
-#[derive(PartialEq, Clone, Copy)]
-enum Preset {
-    Generic,
-    Sparapalle,
-}
-
 struct ChannelCfg {
     name: String,
     visible: bool,
@@ -35,10 +29,9 @@ struct ChannelCfg {
 
 pub struct App {
     cap: Option<Capture>,
-    /// Cambia a ogni nuova cattura: invalida le cache.
+    /// Bumped on every new capture: invalidates the caches.
     generation: u64,
     channels: Vec<ChannelCfg>,
-    preset: Preset,
 
     rate: u64,
     duration: f64,
@@ -58,19 +51,19 @@ pub struct App {
     ramp_window_ms: f64,
     ramp_cache: Option<((u64, usize, u64), Vec<[f64; 2]>)>,
 
-    /// Modalita' di prova da riga di comando (vedi `TestArgs`).
+    /// Command-line test mode (see `TestArgs`).
     test: TestArgs,
 }
 
-/// Argomenti per provare l'interfaccia senza logic analyzer:
-/// `--demo`, `--capture`, `--trigger none|D<n>r|D<n>f`, `--view <ms_inizio>,<ms_fine>`,
+/// Arguments to exercise the UI without a logic analyzer:
+/// `--demo`, `--capture`, `--trigger none|D<n>r|D<n>f`, `--view <start_ms>,<end_ms>`,
 /// `--tab ramp`, `--screenshot <file.png>`.
 #[derive(Default)]
 struct TestArgs {
     view_ms: Option<(f64, f64)>,
     screenshot: Option<std::path::PathBuf>,
     frames: u32,
-    /// Avvia una cattura vera all'apertura; lo screenshot arriva a cattura finita.
+    /// Start a real capture on launch; the screenshot is taken once it has finished.
     capture: bool,
     frames_with_data: u32,
 }
@@ -82,12 +75,11 @@ impl App {
             cap: None,
             generation: 0,
             channels: (0..CHANNELS).map(|i| ChannelCfg { name: format!("D{i}"), visible: true }).collect(),
-            preset: Preset::Sparapalle,
             rate: 4_000_000,
             duration: 3.0,
             trigger: None,
             job: None,
-            status: "Pronto. Collega il logic analyzer e premi Cattura, oppure prova la Demo.".into(),
+            status: "Ready. Connect the logic analyzer and press Capture, or try the Demo.".into(),
             error: false,
             view: View::default(),
             fit_pending: true,
@@ -100,7 +92,6 @@ impl App {
             ramp_cache: None,
             test: TestArgs::default(),
         };
-        app.apply_preset();
         let args: Vec<String> = std::env::args().collect();
         let arg = |name: &str| args.iter().position(|a| a == name).and_then(|i| args.get(i + 1)).cloned();
         if args.iter().any(|a| a == "--demo") {
@@ -127,32 +118,9 @@ impl App {
         app
     }
 
-    fn apply_preset(&mut self) {
-        let names: [(&str, bool); CHANNELS] = match self.preset {
-            Preset::Generic => [("D0", true), ("D1", true), ("D2", true), ("D3", true), ("D4", true), ("D5", true), ("D6", true), ("D7", true)],
-            Preset::Sparapalle => [
-                ("PWM ruote · GPIO25", true),
-                ("EN ruote · GPIO27", true),
-                ("Alim. avanti · GPIO18", true),
-                ("Alim. indietro · GPIO19", true),
-                ("Oscillatore · GPIO32", true),
-                ("D5", false),
-                ("D6", false),
-                ("D7", false),
-            ],
-        };
-        for (cfg, (n, v)) in self.channels.iter_mut().zip(names) {
-            cfg.name = n.into();
-            cfg.visible = v;
-        }
-        if self.preset == Preset::Sparapalle {
-            self.trigger = Some((1, Edge::Rising));
-        }
-    }
-
     fn set_capture(&mut self, cap: Capture, what: &str) {
         self.status = format!(
-            "{what}: {} campioni a {} ({}).",
+            "{what}: {} samples at {} ({}).",
             cap.len,
             fmt_freq(cap.rate),
             fmt_time(cap.duration_s())
@@ -169,8 +137,8 @@ impl App {
         let ctx = ctx.clone();
         self.job = Some(capture::start(req, move || ctx.request_repaint()));
         self.status = match self.trigger {
-            Some((ch, e)) => format!("In attesa del trigger su D{ch} ({})…", if e == Edge::Rising { "salita" } else { "discesa" }),
-            None => "Cattura in corso…".into(),
+            Some((ch, e)) => format!("Waiting for trigger on D{ch} ({} edge)…", if e == Edge::Rising { "rising" } else { "falling" }),
+            None => "Capturing…".into(),
         };
         self.error = false;
     }
@@ -180,7 +148,7 @@ impl App {
         if let Some(res) = job.poll() {
             self.job = None;
             match res {
-                Ok(cap) => self.set_capture(cap, "Cattura"),
+                Ok(cap) => self.set_capture(cap, "Capture"),
                 Err(e) => {
                     self.status = e;
                     self.error = true;
@@ -189,18 +157,18 @@ impl App {
         }
     }
 
-    // ---- Barra in alto ---------------------------------------------------------
+    // ---- Toolbar -------------------------------------------------------------------
     fn toolbar(&mut self, ui: &mut egui::Ui) {
         ui.horizontal_wrapped(|ui| {
             let busy = self.job.is_some();
             ui.add_enabled_ui(!busy, |ui| {
-                ui.label("Frequenza");
+                ui.label("Sample rate");
                 egui::ComboBox::from_id_salt("rate").selected_text(fmt_freq(self.rate as f64)).show_ui(ui, |ui| {
                     for &r in RATES {
                         ui.selectable_value(&mut self.rate, r, fmt_freq(r as f64));
                     }
                 });
-                ui.label("Durata");
+                ui.label("Duration");
                 egui::ComboBox::from_id_salt("dur").selected_text(fmt_time(self.duration)).show_ui(ui, |ui| {
                     for &d in DURATIONS {
                         ui.selectable_value(&mut self.duration, d, fmt_time(d));
@@ -208,11 +176,11 @@ impl App {
                 });
                 ui.label("Trigger");
                 let trig_txt = |t: Option<(usize, Edge)>, names: &[ChannelCfg]| match t {
-                    None => "Nessuno".to_string(),
+                    None => "None".to_string(),
                     Some((ch, e)) => format!("{} {}", names[ch].name, if e == Edge::Rising { "↑" } else { "↓" }),
                 };
                 egui::ComboBox::from_id_salt("trig").selected_text(trig_txt(self.trigger, &self.channels)).width(190.0).show_ui(ui, |ui| {
-                    ui.selectable_value(&mut self.trigger, None, "Nessuno");
+                    ui.selectable_value(&mut self.trigger, None, "None");
                     for ch in 0..CHANNELS {
                         for e in [Edge::Rising, Edge::Falling] {
                             let t = Some((ch, e));
@@ -224,27 +192,27 @@ impl App {
 
             let samples = self.rate as f64 * self.duration;
             if samples > 250e6 {
-                ui.label(RichText::new("⚠ troppi campioni").color(Color32::from_rgb(0xF2, 0x99, 0x4A)));
+                ui.label(RichText::new("⚠ too many samples").color(Color32::from_rgb(0xF2, 0x99, 0x4A)));
             }
 
             if let Some(job) = &self.job {
-                if ui.button(RichText::new("■ Annulla").strong()).clicked() {
+                if ui.button(RichText::new("■ Cancel").strong()).clicked() {
                     job.cancel();
                 }
                 ui.add(egui::ProgressBar::new(job.progress()).desired_width(140.0).show_percentage());
-            } else if ui.button(RichText::new("● Cattura").strong().color(Color32::from_rgb(0x6F, 0xCF, 0x97))).clicked() {
+            } else if ui.button(RichText::new("● Capture").strong().color(Color32::from_rgb(0x6F, 0xCF, 0x97))).clicked() {
                 let ctx = ui.ctx().clone();
                 self.start_capture(&ctx);
             }
 
             ui.separator();
-            if ui.add_enabled(!busy, egui::Button::new("Demo")).on_hover_text("Avvio simulato dello sparapalle").clicked() {
+            if ui.add_enabled(!busy, egui::Button::new("Demo")).on_hover_text("Example signals: ramping PWM, clock, bursts, pulses").clicked() {
                 self.set_capture(capture::demo(4e6, 3.0), "Demo");
             }
-            if ui.add_enabled(!busy, egui::Button::new("Apri…")).clicked() {
-                if let Some(path) = rfd::FileDialog::new().add_filter("Cattura", &["fx2l"]).pick_file() {
+            if ui.add_enabled(!busy, egui::Button::new("Open…")).clicked() {
+                if let Some(path) = rfd::FileDialog::new().add_filter("Capture", &["fx2l"]).pick_file() {
                     match capture::load(&path) {
-                        Ok(c) => self.set_capture(c, &format!("Aperto {}", path.display())),
+                        Ok(c) => self.set_capture(c, &format!("Opened {}", path.display())),
                         Err(e) => {
                             self.status = e;
                             self.error = true;
@@ -252,12 +220,12 @@ impl App {
                     }
                 }
             }
-            if ui.add_enabled(self.cap.is_some() && !busy, egui::Button::new("Salva…")).clicked() {
+            if ui.add_enabled(self.cap.is_some() && !busy, egui::Button::new("Save…")).clicked() {
                 if let (Some(cap), Some(path)) =
-                    (&self.cap, rfd::FileDialog::new().add_filter("Cattura", &["fx2l"]).set_file_name("cattura.fx2l").save_file())
+                    (&self.cap, rfd::FileDialog::new().add_filter("Capture", &["fx2l"]).set_file_name("capture.fx2l").save_file())
                 {
                     match capture::save(cap, &path) {
-                        Ok(()) => self.status = format!("Salvato {}", path.display()),
+                        Ok(()) => self.status = format!("Saved {}", path.display()),
                         Err(e) => {
                             self.status = e.to_string();
                             self.error = true;
@@ -265,31 +233,19 @@ impl App {
                     }
                 }
             }
-            ui.separator();
-            ui.label("Nomi");
-            let before = self.preset;
-            egui::ComboBox::from_id_salt("preset")
-                .selected_text(if self.preset == Preset::Sparapalle { "Sparapalle" } else { "Generici" })
-                .show_ui(ui, |ui| {
-                    ui.selectable_value(&mut self.preset, Preset::Sparapalle, "Sparapalle");
-                    ui.selectable_value(&mut self.preset, Preset::Generic, "Generici");
-                });
-            if self.preset != before {
-                self.apply_preset();
-            }
-            if ui.add_enabled(self.cap.is_some(), egui::Button::new("Adatta ⤢")).on_hover_text("Mostra tutta la cattura (F o doppio clic)").clicked() {
+            if ui.add_enabled(self.cap.is_some(), egui::Button::new("Fit ⤢")).on_hover_text("Show the whole capture (F or double-click)").clicked() {
                 self.fit_pending = true;
             }
         });
         let color = if self.error { Color32::from_rgb(0xEB, 0x57, 0x57) } else { Color32::from_gray(160) };
         ui.label(RichText::new(&self.status).color(color));
-        // In attesa del trigger: spiega perche' potrebbe non arrivare mai.
+        // Waiting for the trigger: explain why it might never come.
         if let (Some(job), Some((ch, e))) = (&self.job, self.trigger) {
             if job.progress() == 0.0 {
-                let dir = if e == Edge::Rising { "salga (basso → alto)" } else { "scenda (alto → basso)" };
+                let dir = if e == Edge::Rising { "goes low → high" } else { "goes high → low" };
                 ui.label(
                     RichText::new(format!(
-                        "⏳ La cattura parte quando {} {dir}. Se è già in quello stato (macchina già avviata) o la sonda non è collegata, non parte: premi Annulla e scegli Trigger «Nessuno».",
+                        "⏳ The capture starts when {} {dir}. If the signal is already in that state or the probe is not connected, it never starts: press Cancel and set Trigger to None.",
                         self.channels[ch].name
                     ))
                     .color(Color32::from_rgb(0xF2, 0xC9, 0x4C)),
@@ -298,9 +254,9 @@ impl App {
         }
     }
 
-    // ---- Canali -----------------------------------------------------------------------
+    // ---- Channels --------------------------------------------------------------------
     fn channel_panel(&mut self, ui: &mut egui::Ui) {
-        ui.heading("Canali");
+        ui.heading("Channels");
         ui.add_space(4.0);
         for (i, cfg) in self.channels.iter_mut().enumerate() {
             ui.horizontal(|ui| {
@@ -310,11 +266,11 @@ impl App {
             });
         }
         ui.add_space(8.0);
-        ui.label(RichText::new("Sul logic analyzer D0 = CH1, D1 = CH2, … Collega sempre anche GND.").small().weak());
+        ui.label(RichText::new("On the device D0 = CH1, D1 = CH2, … Always connect GND too.").small().weak());
         ui.add_space(12.0);
-        ui.heading("Comandi");
+        ui.heading("Controls");
         ui.label(RichText::new(
-            "Rotella / due dita su e giù: zoom\nDue dita a lato o trascina: sposta\nClic: cursore A · clic destro: cursore B\nDoppio clic o F: tutta la cattura\nEsc: togli i cursori",
+            "Wheel / two-finger vertical: zoom\nTwo-finger horizontal or drag: pan\nClick: cursor A · right-click: cursor B\nDouble-click or F: fit capture\nEsc: clear cursors",
         ).small());
     }
 
@@ -332,10 +288,10 @@ impl App {
         }
     }
 
-    // ---- Misure ---------------------------------------------------------------------------
+    // ---- Measurements ------------------------------------------------------------------
     fn measures(&mut self, ui: &mut egui::Ui) {
         let Some(cap) = &self.cap else {
-            ui.label("Nessuna cattura.");
+            ui.label("No capture.");
             return;
         };
         let range = self.scope_range(cap);
@@ -347,10 +303,10 @@ impl App {
         let st = &self.stats_cache.as_ref().unwrap().1;
 
         ui.horizontal(|ui| {
-            ui.label("Misura su:");
-            ui.selectable_value(&mut self.scope, Scope::Visible, "area visibile");
-            ui.selectable_value(&mut self.scope, Scope::Cursors, "tra i cursori A–B");
-            ui.selectable_value(&mut self.scope, Scope::All, "tutta la cattura");
+            ui.label("Measure over:");
+            ui.selectable_value(&mut self.scope, Scope::Visible, "visible area");
+            ui.selectable_value(&mut self.scope, Scope::Cursors, "cursors A–B");
+            ui.selectable_value(&mut self.scope, Scope::All, "whole capture");
             ui.separator();
             ui.label(RichText::new(format!(
                 "{} → {}  ({})",
@@ -360,28 +316,10 @@ impl App {
             )).weak());
         });
 
-        // Ponte H dell'alimentatore: avanti e indietro mai insieme.
-        if self.preset == Preset::Sparapalle {
-            let ov = overlap_samples(&cap.channels[2], &cap.channels[3], range.0, range.1);
-            let floating = st[2].constant == Some(true) && st[3].constant == Some(true);
-            if ov > 0 && floating {
-                ui.label(RichText::new(
-                    "⚠ Alimentatore avanti e indietro sempre alti: probabilmente le sonde CH3/CH4 non sono collegate (un ingresso scollegato si legge alto).",
-                ).color(Color32::from_rgb(0xF2, 0x99, 0x4A)));
-            } else if ov > 0 {
-                ui.label(RichText::new(format!(
-                    "⚠ Alimentatore avanti e indietro attivi insieme per {}: errore nel firmware!",
-                    fmt_time(ov as f64 / cap.rate)
-                )).color(Color32::from_rgb(0xEB, 0x57, 0x57)).strong());
-            } else {
-                ui.label(RichText::new("✔ Alimentatore: avanti e indietro mai attivi insieme").color(Color32::from_rgb(0x6F, 0xCF, 0x97)));
-            }
-        }
-
         ui.add_space(4.0);
         egui::ScrollArea::vertical().show(ui, |ui| {
             egui::Grid::new("stats").striped(true).spacing([18.0, 6.0]).show(ui, |ui| {
-                for h in ["Canale", "Stato", "Frequenza", "Duty", "Periodo min / max", "Impulso alto", "Fronti"] {
+                for h in ["Channel", "State", "Frequency", "Duty", "Period min / max", "High pulse", "Edges"] {
                     ui.label(RichText::new(h).strong());
                 }
                 ui.end_row();
@@ -391,10 +329,11 @@ impl App {
                     }
                     ui.label(RichText::new(&self.channels[i].name).color(COLORS[i]));
                     match s.constant {
-                        Some(true) => ui.label("sempre ALTO"),
-                        Some(false) => ui.label("sempre BASSO"),
+                        Some(true) => ui.label("always HIGH").on_hover_text("A disconnected input reads high: check the probe and GND"),
+                        Some(false) => ui.label("always LOW"),
                         None if s.freq.is_some() => ui.label("PWM / clock"),
-                        None => ui.label("impulsi"),
+                        None if s.edges == 1 => ui.label("single edge"),
+                        None => ui.label("pulses"),
                     };
                     ui.label(s.freq.map(fmt_freq).unwrap_or_else(|| "—".into()));
                     ui.label(RichText::new(format!("{:.2} %", s.duty * 100.0)).monospace().strong());
@@ -410,26 +349,26 @@ impl App {
         });
     }
 
-    // ---- Rampa: duty nel tempo ---------------------------------------------------------
+    // ---- Duty over time ----------------------------------------------------------------
     fn ramp(&mut self, ui: &mut egui::Ui) {
         let Some(cap) = &self.cap else {
-            ui.label("Nessuna cattura.");
+            ui.label("No capture.");
             return;
         };
         ui.horizontal(|ui| {
-            ui.label("Canale");
+            ui.label("Channel");
             egui::ComboBox::from_id_salt("ramp_ch").selected_text(self.channels[self.ramp_ch].name.clone()).show_ui(ui, |ui| {
                 for i in 0..CHANNELS {
                     ui.selectable_value(&mut self.ramp_ch, i, self.channels[i].name.clone());
                 }
             });
-            ui.label("Finestra");
+            ui.label("Window");
             egui::ComboBox::from_id_salt("ramp_w").selected_text(format!("{} ms", self.ramp_window_ms)).show_ui(ui, |ui| {
                 for &w in RAMP_WINDOWS_MS {
                     ui.selectable_value(&mut self.ramp_window_ms, w, format!("{w} ms"));
                 }
             });
-            ui.label(RichText::new("Duty medio per ogni finestra di tempo: la rampa delle ruote deve essere una retta.").weak());
+            ui.label(RichText::new("Average duty per time window: shows ramps and modulation of a PWM signal.").weak());
         });
         let key = (self.generation, self.ramp_ch, (self.ramp_window_ms * 1000.0) as u64);
         if self.ramp_cache.as_ref().map(|c| c.0) != Some(key) {
@@ -439,7 +378,7 @@ impl App {
         let pts = self.ramp_cache.as_ref().unwrap().1.clone();
         let color = COLORS[self.ramp_ch];
         Plot::new("ramp_plot")
-            .x_axis_label("tempo (s)")
+            .x_axis_label("time (s)")
             .y_axis_label("duty (%)")
             .include_y(0.0)
             .include_y(100.0)
@@ -454,7 +393,7 @@ impl App {
             let t = |s: f64| fmt_time(s / cap.rate);
             if let Some(h) = self.cursors.hover {
                 ui.label(RichText::new(format!("↔ {}", t(h))).monospace().weak());
-                // Livelli sotto il mouse.
+                // Levels under the mouse.
                 let s = h.max(0.0) as u64;
                 if s < cap.len {
                     let lv: String = (0..CHANNELS)
@@ -479,7 +418,7 @@ impl App {
                 }
             }
             if self.cursors.a.is_none() && self.cursors.b.is_none() {
-                ui.label(RichText::new("clic = cursore A, clic destro = cursore B").weak());
+                ui.label(RichText::new("click = cursor A, right-click = cursor B").weak());
             }
         });
     }
@@ -489,7 +428,7 @@ impl eframe::App for App {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         self.poll_job();
 
-        // Tastiera.
+        // Keyboard.
         let typing = ui.ctx().text_edit_focused();
         let (fit, esc, zin, zout) = ui.input(|i| {
             (
@@ -527,8 +466,8 @@ impl eframe::App for App {
         egui::Panel::bottom("bottom").resizable(true).default_size(260.0).show(ui, |ui| {
             ui.add_space(4.0);
             ui.horizontal(|ui| {
-                ui.selectable_value(&mut self.tab, Tab::Measures, RichText::new("Misure").strong());
-                ui.selectable_value(&mut self.tab, Tab::Ramp, RichText::new("Rampa (duty nel tempo)").strong());
+                ui.selectable_value(&mut self.tab, Tab::Measures, RichText::new("Measurements").strong());
+                ui.selectable_value(&mut self.tab, Tab::Ramp, RichText::new("Duty over time").strong());
             });
             ui.separator();
             match self.tab {
@@ -536,7 +475,7 @@ impl eframe::App for App {
                 Tab::Ramp => self.ramp(ui),
             }
         });
-        // Prova automatica: imposta la vista, aspetta qualche frame, salva lo schermo ed esce.
+        // Automated test: set the view, wait a few frames, save a screenshot and exit.
         if let Some(path) = self.test.screenshot.clone() {
             self.test.frames += 1;
             if self.test.capture {
@@ -545,10 +484,10 @@ impl eframe::App for App {
                     self.start_capture(&ctx);
                 }
                 if self.error {
-                    eprintln!("errore: {}", self.status);
+                    eprintln!("error: {}", self.status);
                     std::process::exit(1);
                 }
-                // Lo screenshot conta i frame solo da quando la cattura e' arrivata.
+                // Only count frames for the screenshot once the capture has arrived.
                 if self.cap.is_some() {
                     self.test.frames_with_data += 1;
                 }
@@ -578,7 +517,7 @@ impl eframe::App for App {
         egui::CentralPanel::default().show(ui, |ui| {
             self.cursor_bar(ui);
             let Some(cap) = &self.cap else {
-                ui.centered_and_justified(|ui| ui.label(RichText::new("Nessuna cattura").size(18.0).weak()));
+                ui.centered_and_justified(|ui| ui.label(RichText::new("No capture").size(18.0).weak()));
                 return;
             };
             let rows: Vec<Row> = (0..CHANNELS)

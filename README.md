@@ -1,117 +1,111 @@
 # FX2 Logic
 
-Analizzatore di stati logici per i **logic analyzer economici con chip Cypress FX2**
-(cloni Saleae a 8 canali / 24 MHz, per esempio AZ-Delivery). Scritto in **Rust + egui**:
-veloce anche su catture lunghe, con misure automatiche di frequenza e duty cycle.
+A fast desktop front-end for **cheap Cypress FX2 based logic analyzers** (the common
+8-channel / 24 MHz Saleae clones). Written in **Rust + egui**: smooth at any zoom level even
+with millions of edges, with automatic frequency and duty-cycle measurements.
 
-Nato per verificare i PWM del progetto
-[tennis-tutor-esp32](https://github.com/sdiricco/tennis-tutor-esp32), ma funziona con
-qualsiasi segnale digitale.
+## Features
 
-## Cosa fa
+- **Capture** from FX2 logic analyzers through `sigrok-cli` (`fx2lafw` driver), 100 kHz to
+  24 MHz, with an optional **trigger** on the rising or falling edge of any channel.
+- **Waveforms** that stay fluid at any zoom. In dense regions (e.g. a PWM seen from far
+  away) the fill height is the duty cycle, so ramps and modulation are visible at a glance.
+- **Automatic measurements** per channel: state (always high/low, PWM/clock, pulses),
+  frequency, duty cycle, min/max period (jitter), high pulse width, edge count. Over the
+  visible area, between the two cursors, or over the whole capture.
+- **Duty over time**: plots the average duty cycle per time window (ramps, soft starts,
+  modulation).
+- **Cursors** A and B with Δt and 1/Δt; levels of every channel under the mouse.
+- **Editable channel names**, show/hide channels.
+- **Save / Open** captures (`.fx2l` files store only the edges, so they stay small).
+- **Demo** signals to try everything without hardware.
 
-- **Cattura** da logic analyzer FX2 (tramite `sigrok-cli`, driver `fx2lafw`), da 100 kHz a
-  24 MHz, con **trigger** su un fronte di salita/discesa di qualsiasi canale.
-- **Forme d'onda** fluide a qualsiasi zoom, anche con milioni di fronti. Nei tratti densi
-  (es. un PWM visto da lontano) l'altezza del riempimento è il duty: si vede la rampa.
-- **Misure automatiche** per canale: stato (sempre alto/basso, PWM), frequenza, duty,
-  periodo min/max (jitter), durata dell'impulso alto, numero di fronti. Sull'area visibile,
-  tra i due cursori o su tutta la cattura.
-- **Rampa**: grafico del duty nel tempo, per controllare le rampe di avvio dei motori.
-- **Cursori** A e B con Δt e 1/Δt; livelli di tutti i canali sotto il mouse.
-- **Preset "Sparapalle"**: nomi dei canali e controllo che avanti e indietro del ponte H
-  dell'alimentatore non siano mai attivi insieme.
-- **Salva / Apri** le catture (`.fx2l`, contengono solo i fronti: file piccoli).
-- **Demo**: un avvio simulato dello sparapalle, per provare tutto senza hardware.
-
-## Installazione (macOS)
+## Install (macOS)
 
 ```bash
-brew install sigrok-cli         # driver del logic analyzer (include il firmware fx2lafw)
-cargo run --release             # compila e avvia
+brew install sigrok-cli         # logic analyzer driver (includes the fx2lafw firmware)
+cargo run --release             # build and start
 ```
 
-Serve Rust (https://rustup.rs). Non servono altri driver: sigrok carica da solo il
-firmware sul logic analyzer quando lo colleghi.
+Requires Rust (https://rustup.rs). No other drivers are needed: sigrok uploads the firmware
+to the device automatically when it is plugged in. On Linux, install `sigrok-cli` from your
+package manager (and the sigrok udev rules for USB access).
 
-> Il logic analyzer può essere usato da **un solo programma alla volta**: se è aperto
-> PulseView, chiudilo prima di catturare.
+> The logic analyzer can only be used by **one program at a time**: close PulseView before
+> capturing.
 
-## Collegamenti
+## Wiring
 
-Sul logic analyzer i canali sono scritti **CH1…CH8**, nel programma sono **D0…D7**
-(CH1 = D0, CH2 = D1, …). Collega sempre anche **GND** al GND del circuito.
-Ingressi a 3,3/5 V: **mai** sulle uscite dei motori o su tensioni più alte.
+The device labels its inputs **CH1…CH8**; the program calls them **D0…D7**
+(CH1 = D0, CH2 = D1, …). Always connect **GND** to the ground of the circuit under test.
+Inputs are 3.3/5 V logic: never connect them to motor outputs or higher voltages.
 
-Preset Sparapalle (ESP32):
+A disconnected input usually reads **high**: if a channel shows "always HIGH" when you do not
+expect it, check the probe and the ground.
 
-| Logic analyzer | Canale | ESP32 | Segnale |
-|---|---|---|---|
-| CH1 | D0 | GPIO25 (D25) | PWM ruote |
-| CH2 | D1 | GPIO27 (D27) | abilitazione ruote (trigger predefinito) |
-| CH3 | D2 | GPIO18 (D18) | alimentatore avanti |
-| CH4 | D3 | GPIO19 (D19) | alimentatore indietro |
-| CH5 | D4 | GPIO32 (D32) | oscillatore |
+## Usage
 
-## Uso
+1. Choose the **Sample rate** (4 MHz is fine for signals up to a few tens of kHz) and the
+   **Duration**.
+2. Optionally choose a **Trigger** (e.g. "D1 ↑"). With a trigger, the capture starts at the
+   first matching edge; if the signal is already in the target state it will wait forever —
+   press Cancel and use "None".
+3. Press **● Capture**.
+4. Read the **Measurements** at the bottom, or open **Duty over time**.
 
-1. Scegli **Frequenza** (4 MHz va bene per PWM fino a qualche decina di kHz) e **Durata**.
-2. Scegli il **Trigger** (es. "EN ruote ↑" per catturare un avvio) o "Nessuno".
-3. **● Cattura**. Con il trigger, la cattura parte al primo fronte: avvia la macchina.
-4. Guarda le **Misure** in basso, o la scheda **Rampa** per il duty nel tempo.
-
-| Comando | Effetto |
+| Input | Action |
 |---|---|
-| Rotella / due dita su e giù | zoom attorno al mouse |
-| Due dita a lato, trascinare | spostamento |
-| Clic / clic destro | cursore A / cursore B |
-| Doppio clic, `F`, "Adatta" | tutta la cattura |
+| Wheel / two-finger vertical | zoom around the mouse |
+| Two-finger horizontal, drag | pan |
+| Click / right-click | cursor A / cursor B |
+| Double-click, `F`, "Fit" | show the whole capture |
 | `+` / `−` | zoom |
-| `Esc` | toglie i cursori |
+| `Esc` | clear cursors |
 
-## Come funziona (e perché è veloce)
+## How it works (and why it is fast)
 
-- **Acquisizione**: `sigrok-cli -d fx2lafw --config samplerate=… --samples … -O binary`
-  scrive i campioni grezzi (1 byte = 8 canali) su stdout; il programma li legge a blocchi
-  in un thread, con barra di avanzamento e annullamento.
-- **Niente campioni in memoria**: per ogni canale si tengono solo il livello iniziale e la
-  lista dei **fronti**. Un PWM a 20 kHz catturato a 4 MHz è 100 volte più piccolo.
-- **Somme prefisse** del tempo alto: il duty di qualsiasi intervallo costa due ricerche
-  binarie, indipendentemente dalla sua lunghezza.
-- **Disegno per colonne di pixel**: con pochi fronti visibili si disegnano uno per uno;
-  altrimenti per ogni colonna si calcolano fronti e duty con ricerche esponenziali che
-  ripartono dalla colonna precedente, e le colonne uguali si uniscono.
-- **Indice a blocchi** (16 byte ogni 1024 campioni, sta in cache): a zoom molto largo il
-  disegno legge solo quello, senza toccare la lista dei fronti.
+- **Acquisition**: `sigrok-cli -d fx2lafw --config samplerate=… --samples … -O binary` writes
+  raw samples (1 byte = 8 channels) to stdout; a background thread reads them in chunks,
+  with progress and cancel.
+- **No raw samples in memory**: each channel keeps only its initial level and the list of
+  **edges**. A 20 kHz PWM captured at 4 MHz is ~100× smaller.
+- **Prefix sums** of the high time: the duty cycle of any range costs two binary searches,
+  regardless of its length.
+- **Per-pixel-column rendering**: when few edges are visible they are drawn one by one;
+  otherwise each pixel column gets its edge count and duty from exponential searches that
+  resume from the previous column, and identical neighbouring columns are merged.
+- **Block index** (16 bytes per 1024 samples, cache friendly): when zoomed far out, rendering
+  reads only this index and never touches the edge list.
 
-Risultato (test `big_capture_is_fast`, 10 milioni di fronti su un canale): misure in
-~20 µs, un frame da 2400 colonne in ~30 µs per canale.
+Result (`big_capture_is_fast` test, 10 million edges on one channel): measurements in ~20 µs,
+a 2400-column frame in ~30 µs per channel.
 
-## Sviluppo
-
-```bash
-cargo test --release            # test (correttezza confrontata con calcolo "a forza bruta" + prestazioni)
-cargo run --release -- --demo   # parte con la demo caricata
-```
-
-Prova automatica dell'interfaccia (senza logic analyzer), utile per controllare il disegno:
+## Development
 
 ```bash
-cargo run --release -- --demo --screenshot /tmp/shot.png               # tutta la cattura
-cargo run --release -- --demo --view 2400,2400.25 --screenshot z.png   # zoom tra 2400 e 2400,25 ms
-cargo run --release -- --demo --tab ramp --screenshot r.png            # scheda Rampa
+cargo test --release            # tests (checked against brute force) + performance test
+cargo run --release -- --demo   # start with the demo loaded
 ```
 
-| File | Contenuto |
+Automated UI check without a device (renders, saves a screenshot and exits):
+
+```bash
+cargo run --release -- --demo --screenshot /tmp/shot.png               # whole capture
+cargo run --release -- --demo --view 2400,2400.25 --screenshot z.png   # zoom 2400–2400.25 ms
+cargo run --release -- --demo --tab ramp --screenshot r.png            # duty over time
+cargo run --release -- --capture --trigger none --screenshot c.png     # real capture
+```
+
+| File | Contents |
 |---|---|
-| `src/analysis.rs` | fronti, somme prefisse, indice a blocchi, misure, duty nel tempo, sovrapposizioni |
-| `src/capture.rs` | cattura con sigrok-cli, demo, salvataggio/apertura `.fx2l` |
-| `src/wave.rs` | vista delle forme d'onda, righello, cursori, zoom |
-| `src/app.rs` | finestra: barra, canali, misure, grafico della rampa |
+| `src/analysis.rs` | edges, prefix sums, block index, measurements, duty over time |
+| `src/capture.rs` | sigrok-cli capture, demo signals, `.fx2l` save/open |
+| `src/wave.rs` | waveform view, ruler, cursors, zoom |
+| `src/app.rs` | window: toolbar, channels, measurements, duty plot |
 
-## Limiti
+## Limitations
 
-- Sono limiti dell'hardware: 8 canali digitali, massimo 24 MHz, nessun ingresso analogico.
-- A 24 MHz l'USB può non reggere a lungo: preferisci 4–12 MHz.
-- Niente decoder di protocolli (UART, I2C, SPI) e niente visualizzazione continua in tempo
-  reale: per ora si cattura e poi si analizza.
+- Hardware limits: 8 digital channels, 24 MHz max, no analog inputs.
+- At 24 MHz the USB link may not keep up for long captures: prefer 4–12 MHz.
+- No protocol decoders (UART, I2C, SPI) and no continuous live view yet: capture, then
+  analyse.
