@@ -1,0 +1,11 @@
+[package]
+name = "fx2-logic"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+eframe = "0.37.0"
+egui = "0.37"
+egui_plot = "0.38.0"
+png = "0.18.1"
+rfd = "0.18.0"
