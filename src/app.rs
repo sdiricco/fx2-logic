@@ -63,12 +63,16 @@ pub struct App {
 }
 
 /// Argomenti per provare l'interfaccia senza logic analyzer:
-/// `--demo`, `--view <ms_inizio>,<ms_fine>`, `--tab ramp`, `--screenshot <file.png>`.
+/// `--demo`, `--capture`, `--trigger none|D<n>r|D<n>f`, `--view <ms_inizio>,<ms_fine>`,
+/// `--tab ramp`, `--screenshot <file.png>`.
 #[derive(Default)]
 struct TestArgs {
     view_ms: Option<(f64, f64)>,
     screenshot: Option<std::path::PathBuf>,
     frames: u32,
+    /// Avvia una cattura vera all'apertura; lo screenshot arriva a cattura finita.
+    capture: bool,
+    frames_with_data: u32,
 }
 
 impl App {
@@ -112,6 +116,14 @@ impl App {
             app.tab = Tab::Ramp;
         }
         app.test.screenshot = arg("--screenshot").map(Into::into);
+        app.test.capture = args.iter().any(|a| a == "--capture");
+        if let Some(t) = arg("--trigger") {
+            app.trigger = (|| {
+                let ch: usize = t.get(1..2)?.parse().ok()?;
+                let e = if t.ends_with('f') { Edge::Falling } else { Edge::Rising };
+                Some((ch, e))
+            })();
+        }
         app
     }
 
@@ -338,7 +350,12 @@ impl App {
         // Ponte H dell'alimentatore: avanti e indietro mai insieme.
         if self.preset == Preset::Sparapalle {
             let ov = overlap_samples(&cap.channels[2], &cap.channels[3], range.0, range.1);
-            if ov > 0 {
+            let floating = st[2].constant == Some(true) && st[3].constant == Some(true);
+            if ov > 0 && floating {
+                ui.label(RichText::new(
+                    "⚠ Alimentatore avanti e indietro sempre alti: probabilmente le sonde CH3/CH4 non sono collegate (un ingresso scollegato si legge alto).",
+                ).color(Color32::from_rgb(0xF2, 0x99, 0x4A)));
+            } else if ov > 0 {
                 ui.label(RichText::new(format!(
                     "⚠ Alimentatore avanti e indietro attivi insieme per {}: errore nel firmware!",
                     fmt_time(ov as f64 / cap.rate)
@@ -509,6 +526,21 @@ impl eframe::App for App {
         // Prova automatica: imposta la vista, aspetta qualche frame, salva lo schermo ed esce.
         if let Some(path) = self.test.screenshot.clone() {
             self.test.frames += 1;
+            if self.test.capture {
+                if self.test.frames == 2 {
+                    let ctx = ui.ctx().clone();
+                    self.start_capture(&ctx);
+                }
+                if self.error {
+                    eprintln!("errore: {}", self.status);
+                    std::process::exit(1);
+                }
+                // Lo screenshot conta i frame solo da quando la cattura e' arrivata.
+                if self.cap.is_some() {
+                    self.test.frames_with_data += 1;
+                }
+                self.test.frames = if self.test.frames_with_data > 0 { self.test.frames_with_data.max(3) } else { 3.min(self.test.frames) };
+            }
             if let (Some((a, b)), Some(cap)) = (self.test.view_ms, &self.cap) {
                 if self.test.frames == 3 {
                     self.view.start = a / 1000.0 * cap.rate;
