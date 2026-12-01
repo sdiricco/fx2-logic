@@ -471,11 +471,11 @@ mod tests {
             .map(|i| ((i * 7919 % 13 < 5) as u8) | (((i / 37) % 2) as u8) << 1)
             .collect();
         let c = Capture::from_samples(1.0, &data);
-        for ch in 0..2 {
+        for (ch, chan) in c.channels.iter().enumerate().take(2) {
             for (a, b) in [(0, 500), (3, 17), (100, 101), (250, 499), (0, 1), (37, 74)] {
                 let brute = data[a..b].iter().filter(|&&x| x & (1 << ch) != 0).count() as u64;
                 assert_eq!(
-                    c.channels[ch].high_samples(a as u64, b as u64),
+                    chan.high_samples(a as u64, b as u64),
                     brute,
                     "ch{ch} {a}..{b}"
                 );
@@ -489,8 +489,7 @@ mod tests {
             .map(|i| ((i * 7919 % 11 < 4) as u8) | (((i / 23) % 2) as u8) << 1)
             .collect();
         let c = Capture::from_samples(1.0, &data);
-        for ch in 0..2 {
-            let chan = &c.channels[ch];
+        for (ch, chan) in c.channels.iter().enumerate().take(2) {
             for step in [1u64, 3, 7, 50, 200] {
                 let bounds: Vec<u64> = (0..=997 / step).map(|i| i * step).collect();
                 for (w, col) in bounds.windows(2).zip(chan.scan_columns(&bounds)) {
