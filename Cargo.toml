@@ -2,6 +2,9 @@
 name = "fx2-logic"
 version = "0.1.0"
 edition = "2024"
+description = "Fast desktop front-end for cheap FX2 logic analyzers (8 channels, 24 MHz)"
+license = "MIT"
+repository = "https://github.com/sdiricco/fx2-logic"
 
 [dependencies]
 eframe = "0.37.0"

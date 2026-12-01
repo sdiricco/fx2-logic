@@ -5,7 +5,7 @@ use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{mpsc, Arc, Mutex};
+use std::sync::{Arc, Mutex, mpsc};
 
 /// Sample rates supported by the fx2lafw firmware (Hz).
 pub const RATES: &[u64] = &[
@@ -89,17 +89,30 @@ pub fn start(req: CaptureRequest, repaint: impl Fn() + Send + 'static) -> Captur
         .arg(format!("samplerate={}", req.rate))
         .args(["--samples", &req.samples.to_string(), "-O", "binary"]);
     if let Some((ch, edge)) = req.trigger {
-        cmd.arg("-t").arg(format!("D{}={}", ch, if edge == Edge::Rising { "r" } else { "f" }));
+        cmd.arg("-t").arg(format!(
+            "D{}={}",
+            ch,
+            if edge == Edge::Rising { "r" } else { "f" }
+        ));
     }
-    cmd.stdout(Stdio::piped()).stderr(Stdio::piped()).stdin(Stdio::null());
+    cmd.stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .stdin(Stdio::null());
 
-    let job = CaptureJob { expected: req.samples, received: received.clone(), child: child_slot.clone(), rx };
+    let job = CaptureJob {
+        expected: req.samples,
+        received: received.clone(),
+        child: child_slot.clone(),
+        rx,
+    };
 
     std::thread::spawn(move || {
         let result = (|| -> Result<Capture, String> {
             prime_rate(req.rate);
             let mut child = cmd.spawn().map_err(|e| {
-                format!("Could not start sigrok-cli ({e}). Install it with: brew install sigrok-cli")
+                format!(
+                    "Could not start sigrok-cli ({e}). Install it with: brew install sigrok-cli"
+                )
             })?;
             let mut stdout = child.stdout.take().unwrap();
             let mut stderr = child.stderr.take().unwrap();
@@ -118,9 +131,16 @@ pub fn start(req: CaptureRequest, repaint: impl Fn() + Send + 'static) -> Captur
             }
             let mut err = String::new();
             let _ = stderr.read_to_string(&mut err);
-            let status = child_slot.lock().unwrap().as_mut().and_then(|c| c.wait().ok());
+            let status = child_slot
+                .lock()
+                .unwrap()
+                .as_mut()
+                .and_then(|c| c.wait().ok());
             if data.is_empty() {
-                return Err(explain_error(&err, status.map(|s| s.success()).unwrap_or(false)));
+                return Err(explain_error(
+                    &err,
+                    status.map(|s| s.success()).unwrap_or(false),
+                ));
             }
             Ok(Capture::from_samples(req.rate as f64, &data))
         })();
@@ -133,7 +153,8 @@ pub fn start(req: CaptureRequest, repaint: impl Fn() + Send + 'static) -> Captur
 fn explain_error(stderr: &str, ok: bool) -> String {
     let s = stderr.trim();
     if s.contains("LIBUSB_ERROR_ACCESS") || s.contains("Unable to open device") {
-        "The logic analyzer is busy: close PulseView (or any other program using it) and try again.".into()
+        "The logic analyzer is busy: close PulseView (or any other program using it) and try again."
+            .into()
     } else if s.contains("No devices found") || s.contains("Failed to") || s.is_empty() && !ok {
         format!("Logic analyzer not found. Check the USB cable. {s}")
     } else if s.is_empty() {
@@ -147,7 +168,11 @@ fn explain_error(stderr: &str, ok: bool) -> String {
 
 pub enum LiveMsg {
     /// New edges. `first` is the very first sample (only in the first message).
-    Data { first: Option<u8>, len: u64, edges: Vec<Vec<u64>> },
+    Data {
+        first: Option<u8>,
+        len: u64,
+        edges: Vec<Vec<u64>>,
+    },
     /// The acquisition ended: `None` = stopped normally, `Some(error)` otherwise.
     End(Option<String>),
 }
@@ -171,13 +196,15 @@ impl LiveJob {
     pub fn stop(&mut self) {
         self.stopping = true;
         if let Some(child) = self.child.lock().unwrap().as_mut() {
-            let ok = child.stdin.as_mut().is_some_and(|s| s.write_all(b"\n").and_then(|_| s.flush()).is_ok());
+            let ok = child
+                .stdin
+                .as_mut()
+                .is_some_and(|s| s.write_all(b"\n").and_then(|_| s.flush()).is_ok());
             if !ok {
                 let _ = child.kill();
             }
         }
     }
-
 }
 
 impl Drop for LiveJob {
@@ -192,7 +219,13 @@ impl Drop for LiveJob {
 pub fn start_live(rate: u64, repaint: impl Fn() + Send + 'static) -> LiveJob {
     let child_slot: Arc<Mutex<Option<Child>>> = Arc::new(Mutex::new(None));
     let (tx, rx) = mpsc::channel();
-    let job = LiveJob { rate, started: std::time::Instant::now(), child: child_slot.clone(), rx, stopping: false };
+    let job = LiveJob {
+        rate,
+        started: std::time::Instant::now(),
+        child: child_slot.clone(),
+        rx,
+        stopping: false,
+    };
 
     std::thread::spawn(move || {
         prime_rate(rate);
@@ -228,15 +261,23 @@ pub fn start_live(rate: u64, repaint: impl Fn() + Send + 'static) -> LiveJob {
                 Ok(0) | Err(_) => 0,
                 Ok(n) => n,
             };
-            if n > 0 {
-                if let Some(f) = ex.feed(&buf[..n], &mut edges) {
-                    first = Some(f);
-                }
+            if n > 0
+                && let Some(f) = ex.feed(&buf[..n], &mut edges)
+            {
+                first = Some(f);
             }
             // Batch updates (~30 per second) so the UI is not flooded.
             if (n == 0 || last_send.elapsed().as_millis() >= 33) && (ex.len() > 0) {
-                let batch = std::mem::replace(&mut edges, vec![Vec::new(); crate::analysis::CHANNELS]);
-                if tx.send(LiveMsg::Data { first: first.take(), len: ex.len(), edges: batch }).is_err() {
+                let batch =
+                    std::mem::replace(&mut edges, vec![Vec::new(); crate::analysis::CHANNELS]);
+                if tx
+                    .send(LiveMsg::Data {
+                        first: first.take(),
+                        len: ex.len(),
+                        edges: batch,
+                    })
+                    .is_err()
+                {
                     break;
                 }
                 last_send = std::time::Instant::now();
@@ -251,7 +292,11 @@ pub fn start_live(rate: u64, repaint: impl Fn() + Send + 'static) -> LiveJob {
         if let Some(c) = child_slot.lock().unwrap().as_mut() {
             let _ = c.wait();
         }
-        let msg = if ex.len() == 0 { Some(explain_error(&err, false)) } else { None };
+        let msg = if ex.len() == 0 {
+            Some(explain_error(&err, false))
+        } else {
+            None
+        };
         let _ = tx.send(LiveMsg::End(msg));
         repaint();
     });
@@ -273,7 +318,8 @@ fn pwm(rate: f64, len: u64, freq: f64, duty: impl Fn(f64) -> f64) -> Channel {
         }
         let end = ((k + 1) as f64 * period).round() as u64;
         let width = end - start;
-        let high = ((duty(start as f64 / rate).clamp(0.0, 1.0) * width as f64).round() as u64).min(width);
+        let high =
+            ((duty(start as f64 / rate).clamp(0.0, 1.0) * width as f64).round() as u64).min(width);
         // Each period: high for `high` samples, then low.
         if high > 0 && !level {
             edges.push(start);
@@ -295,7 +341,10 @@ fn pwm(rate: f64, len: u64, freq: f64, duty: impl Fn(f64) -> f64) -> Channel {
 }
 
 fn step(edges_at: &[f64], rate: f64, initial: bool) -> Channel {
-    Channel::new(initial, edges_at.iter().map(|t| (t * rate) as u64).collect())
+    Channel::new(
+        initial,
+        edges_at.iter().map(|t| (t * rate) as u64).collect(),
+    )
 }
 
 /// Example signals, to try the program without a logic analyzer.
@@ -304,15 +353,21 @@ pub fn demo(rate: f64, seconds: f64) -> Capture {
     let on = |t: f64, from: f64| t >= from;
     let channels = vec![
         // D0: 20 kHz PWM ramping 0 -> 80% in 1 s, after an enable.
-        pwm(rate, len, 20_000.0, |t| if on(t, 0.2) { (t - 0.2).min(0.8) } else { 0.0 }),
+        pwm(rate, len, 20_000.0, |t| {
+            if on(t, 0.2) { (t - 0.2).min(0.8) } else { 0.0 }
+        }),
         // D1: enable going high at 0.2 s.
         step(&[0.2], rate, false),
         // D2: 1 kHz clock, 50%.
         pwm(rate, len, 1_000.0, |_| 0.5),
         // D3: 5 kHz PWM with duty modulated between 20% and 80% (1 Hz).
-        pwm(rate, len, 5_000.0, |t| 0.5 + 0.3 * (t * std::f64::consts::TAU).sin()),
+        pwm(rate, len, 5_000.0, |t| {
+            0.5 + 0.3 * (t * std::f64::consts::TAU).sin()
+        }),
         // D4: 10 kHz clock bursts, 50 ms on every 200 ms.
-        pwm(rate, len, 10_000.0, |t| if (t % 0.2) < 0.05 { 0.5 } else { 0.0 }),
+        pwm(rate, len, 10_000.0, |t| {
+            if (t % 0.2) < 0.05 { 0.5 } else { 0.0 }
+        }),
         // D5: 50 µs pulses every 100 ms.
         pwm(rate, len, 10.0, |_| 50e-6 * 10.0),
         // D6: 50 kHz PWM at 25%.

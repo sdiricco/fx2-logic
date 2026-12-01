@@ -12,8 +12,16 @@ fn main() -> eframe::Result {
         viewport: egui::ViewportBuilder::default()
             .with_title("FX2 Logic")
             .with_inner_size([1400.0, 900.0])
-            .with_min_inner_size([900.0, 600.0]),
+            .with_min_inner_size([900.0, 600.0])
+            .with_icon(
+                eframe::icon_data::from_png_bytes(include_bytes!("../assets/icon.png"))
+                    .expect("icon"),
+            ),
         ..Default::default()
     };
-    eframe::run_native("FX2 Logic", options, Box::new(|cc| Ok(Box::new(app::App::new(cc)))))
+    eframe::run_native(
+        "FX2 Logic",
+        options,
+        Box::new(|cc| Ok(Box::new(app::App::new(cc)))),
+    )
 }

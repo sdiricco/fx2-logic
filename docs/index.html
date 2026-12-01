@@ -1,0 +1,190 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>FX2 Logic — a fast logic analyzer app for cheap FX2 analyzers</title>
+<meta name="description" content="FX2 Logic turns the common 8-channel, 24 MHz FX2 logic analyzer into a fast, pleasant tool: smooth zoom over millions of edges, live recording, automatic frequency and duty-cycle measurements. Free and open source, for macOS.">
+<meta property="og:title" content="FX2 Logic">
+<meta property="og:description" content="A fast logic analyzer app for cheap 8-channel FX2 analyzers. Free and open source.">
+<meta property="og:image" content="https://sdiricco.github.io/fx2-logic/assets/overview.png">
+<link rel="icon" href="assets/icon.png">
+<style>
+  :root {
+    --bg: #f6f6f6; --card: #ffffff; --text: #1a1a1a; --muted: #6e6e6e; --line: rgba(0,0,0,.1);
+    --accent: #1a1a1a; --accent-text: #ffffff; --soft: rgba(0,0,0,.05); --code: rgba(0,0,0,.06);
+    --green: #16a34a;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg: #141518; --card: #1f2126; --text: #f2f2f2; --muted: #9a9a9a; --line: rgba(255,255,255,.12);
+            --accent: #f2f2f2; --accent-text: #1a1a1a; --soft: rgba(255,255,255,.06); --code: rgba(255,255,255,.08);
+            --green: #4ade80; }
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; background: var(--bg); color: var(--text);
+    font: 16px/1.55 -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", Roboto, Ubuntu, "Helvetica Neue", Arial, sans-serif;
+    -webkit-font-smoothing: antialiased; }
+  a { color: inherit; }
+  .wrap { max-width: 1040px; margin: 0 auto; padding: 0 24px; }
+  header { display: flex; align-items: center; justify-content: space-between; padding: 22px 0; flex-wrap: wrap; gap: 10px; }
+  .brand { display: flex; align-items: center; gap: 10px; font-weight: 600; text-decoration: none; letter-spacing: -.01em; }
+  .brand img { width: 30px; height: 30px; }
+  nav a { text-decoration: none; color: var(--muted); margin-left: 22px; font-size: 15px; }
+  nav a:first-child { margin-left: 0; }
+  nav a:hover { color: var(--text); }
+  .hero { padding: 40px 0 28px; text-align: center; }
+  .hero h1 { font-size: clamp(34px, 6vw, 56px); line-height: 1.08; letter-spacing: -.025em; margin: 0 0 18px; font-weight: 700; }
+  .hero h1 em { font-style: normal; color: var(--green); }
+  .hero p.lead { font-size: clamp(17px, 2.2vw, 21px); color: var(--muted); max-width: 680px; margin: 0 auto 30px; }
+  .cta { display: flex; flex-wrap: wrap; gap: 12px; justify-content: center; align-items: center; }
+  .btn { display: inline-flex; align-items: center; gap: 8px; padding: 12px 20px; border-radius: 10px; font-weight: 600; text-decoration: none;
+         border: 1px solid var(--line); background: var(--card); color: var(--text); font-size: 15px; }
+  .btn.primary { background: var(--accent); color: var(--accent-text); border-color: transparent; }
+  .btn:hover { filter: brightness(.97); }
+  .sub { font-size: 13px; color: var(--muted); margin-top: 12px; }
+  .sub a { color: var(--muted); }
+  .shot { margin: 44px auto 0; border-radius: 14px; overflow: hidden; border: 1px solid var(--line); box-shadow: 0 30px 80px rgba(0,0,0,.25); background: #16181c; }
+  .shot img { display: block; width: 100%; height: auto; }
+  section { padding: 64px 0 0; }
+  h2 { font-size: 26px; letter-spacing: -.02em; margin: 0 0 8px; }
+  .kicker { color: var(--muted); margin: 0 0 28px; font-size: 17px; }
+  .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 14px; }
+  .card { background: var(--card); border: 1px solid var(--line); border-radius: 14px; padding: 20px 22px; }
+  .card h3 { margin: 0 0 6px; font-size: 16px; }
+  .card p { margin: 0; color: var(--muted); font-size: 15px; }
+  pre, code { font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace; font-size: 13.5px; }
+  code { background: var(--code); padding: 1px 5px; border-radius: 5px; }
+  pre { background: var(--code); border-radius: 10px; padding: 14px 16px; overflow-x: auto; margin: 0; }
+  pre span.c { color: var(--muted); }
+  .two { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
+  @media (max-width: 760px) { .two { grid-template-columns: 1fr; } }
+  .caption { color: var(--muted); font-size: 14px; margin: 10px 2px 0; }
+  .numbers { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 14px; }
+  .num { background: var(--card); border: 1px solid var(--line); border-radius: 14px; padding: 18px 22px; }
+  .num b { display: block; font-size: 30px; letter-spacing: -.02em; }
+  .num span { color: var(--muted); font-size: 14px; }
+  table { border-collapse: collapse; width: 100%; font-size: 15px; }
+  td, th { text-align: left; padding: 8px 10px; border-bottom: 1px solid var(--line); }
+  th { color: var(--muted); font-weight: 500; }
+  .honest { border-left: 3px solid var(--line); padding-left: 18px; color: var(--muted); }
+  .honest li { margin: 6px 0; }
+  .honest strong { color: var(--text); }
+  footer { margin-top: 72px; padding: 28px 0 44px; border-top: 1px solid var(--line); color: var(--muted); font-size: 14px; display: flex; flex-wrap: wrap; gap: 8px 22px; justify-content: space-between; }
+  footer a { color: var(--muted); }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <a class="brand" href="#"><img src="assets/icon.png" alt="">FX2 Logic</a>
+    <nav>
+      <a href="#features">Features</a>
+      <a href="#speed">Speed</a>
+      <a href="#install">Install</a>
+      <a href="https://github.com/sdiricco/fx2-logic">GitHub</a>
+    </nav>
+  </header>
+
+  <section class="hero">
+    <h1>Your $10 logic analyzer,<br><em>finally pleasant to use.</em></h1>
+    <p class="lead">FX2 Logic is a fast desktop app for the common 8-channel, 24&nbsp;MHz FX2 logic analyzers. Smooth zoom over millions of edges, live recording, and frequency and duty cycle measured for you. Free and open source.</p>
+    <div class="cta">
+      <a class="btn primary" id="dl" href="https://github.com/sdiricco/fx2-logic/releases/latest">Download for macOS</a>
+      <a class="btn" href="#install">Install with Homebrew</a>
+    </div>
+    <p class="sub" id="dl-sub">Latest release on GitHub · macOS 11+, Apple silicon and Intel · MIT license</p>
+
+    <div class="shot">
+      <img src="assets/overview.png" alt="FX2 Logic: eight channels, a PWM ramp, measurements table">
+    </div>
+  </section>
+
+  <section id="features">
+    <h2>See the signal, not the tool.</h2>
+    <p class="kicker">Everything you need to check PWM, clocks and pulses, and nothing in the way.</p>
+    <div class="grid">
+      <div class="card"><h3>Fluid at any zoom</h3><p>From the whole capture down to single samples, at full frame rate, even with tens of millions of edges.</p></div>
+      <div class="card"><h3>Duty cycle you can see</h3><p>Zoomed out, a PWM is drawn with its fill height equal to its duty cycle: ramps, soft starts and modulation show at a glance.</p></div>
+      <div class="card"><h3>Measured for you</h3><p>For every channel: state, frequency, duty cycle, min/max period (jitter), high pulse width, edge count. Over the visible area, between cursors or the whole capture.</p></div>
+      <div class="card"><h3>Live recording</h3><p>Stream continuously until you press Stop. The view follows the newest data and the numbers update in real time; scroll back whenever you like.</p></div>
+      <div class="card"><h3>Duty over time</h3><p>Plot the average duty cycle per window of 1 to 100 ms. Perfect to check a motor ramp or a dimmer curve.</p></div>
+      <div class="card"><h3>Triggers and cursors</h3><p>Start a capture on the rising or falling edge of any channel. Two cursors give Δt and 1/Δt; hover to read every level.</p></div>
+      <div class="card"><h3>Small files</h3><p>Captures are saved as edges only, not raw samples. A 20 kHz PWM recorded at 4 MHz is about a hundred times smaller.</p></div>
+      <div class="card"><h3>Your names, your channels</h3><p>Rename channels after the signals they carry, hide the ones you do not need.</p></div>
+    </div>
+    <div class="two" style="margin-top:14px">
+      <div>
+        <div class="shot" style="margin:0"><img src="assets/zoom.png" alt="Zoomed in: individual PWM periods and edges" loading="lazy"></div>
+        <p class="caption">Zoom in on the moment a signal starts: every edge, exact.</p>
+      </div>
+      <div>
+        <div class="shot" style="margin:0"><img src="assets/duty.png" alt="Duty over time plot of a PWM ramp" loading="lazy"></div>
+        <p class="caption">Duty over time: a 20 kHz PWM ramping from 0 to 80%.</p>
+      </div>
+    </div>
+  </section>
+
+  <section id="speed">
+    <h2>Fast by design.</h2>
+    <p class="kicker">Written in Rust with egui. Drawing cost does not grow with the length of the capture.</p>
+    <div class="numbers">
+      <div class="num"><b>~30 µs</b><span>to draw a 2400-pixel-wide channel holding 10 million edges</span></div>
+      <div class="num"><b>~20 µs</b><span>to measure frequency and duty cycle over those 10 million edges</span></div>
+      <div class="num"><b>16 bytes</b><span>per edge in memory; no raw samples are kept</span></div>
+      <div class="num"><b>24 MHz</b><span>maximum sample rate, 8 channels, 100 kHz to 24 MHz</span></div>
+    </div>
+    <p class="caption" style="margin-top:14px">Prefix sums make the duty cycle of any range cost two binary searches. A compact block index lets far-out zoom levels skip the edge list entirely.</p>
+  </section>
+
+  <section id="install">
+    <h2>Install</h2>
+    <p class="kicker">Homebrew installs the app and <code>sigrok-cli</code>, the driver it uses to talk to the analyzer.</p>
+    <pre><span class="c"># Homebrew (macOS)</span>
+brew trust sdiricco/fx2-logic      <span class="c"># once, required for third-party taps</span>
+brew install --cask sdiricco/fx2-logic/fx2-logic</pre>
+    <p class="caption">Or download the .dmg above, drag FX2 Logic to Applications and run <code>brew install sigrok-cli</code>.</p>
+
+    <div style="height:28px"></div>
+    <h2 style="font-size:20px">Wiring</h2>
+    <table>
+      <tr><th>On the device</th><th>In the app</th><th>Notes</th></tr>
+      <tr><td>CH1 … CH8</td><td>D0 … D7</td><td>3.3 / 5 V logic inputs only</td></tr>
+      <tr><td>GND</td><td>—</td><td>always connect it to the ground of the circuit under test</td></tr>
+    </table>
+
+    <div style="height:28px"></div>
+    <h2 style="font-size:20px">The honest part</h2>
+    <ul class="honest">
+      <li><strong>macOS only for now.</strong> The app is signed with a Developer ID and notarized by Apple, so it opens normally. It is built for Apple silicon and Intel.</li>
+      <li><strong>It needs <code>sigrok-cli</code>.</strong> Acquisition goes through sigrok's <code>fx2lafw</code> driver; Homebrew installs it for you. Close PulseView before capturing: only one program at a time can use the analyzer.</li>
+      <li><strong>Cheap hardware, real limits.</strong> 8 digital channels, no analog inputs. For long or live recordings stay at 8 MHz or less, or the USB link may drop data (the app warns you).</li>
+      <li><strong>No protocol decoders yet</strong> (UART, I2C, SPI), and no trigger in live mode.</li>
+      <li><strong>This is a 0.x release</strong>, born to debug the motor drivers of a home project. Bug reports are very welcome.</li>
+    </ul>
+  </section>
+
+  <footer>
+    <span>FX2 Logic · MIT license · made by <a href="https://github.com/sdiricco">Simone Di Ricco</a></span>
+    <span><a href="https://github.com/sdiricco/fx2-logic">Source</a> · <a href="https://github.com/sdiricco/fx2-logic/issues">Issues</a> · <a href="https://github.com/sdiricco/fx2-logic/releases">Releases</a></span>
+  </footer>
+</div>
+
+<script>
+// Download button: takes the .dmg of the latest release, so the page does not
+// need editing for each version. On any failure it keeps linking the releases page.
+(async () => {
+  const btn = document.getElementById('dl'), sub = document.getElementById('dl-sub');
+  try {
+    const r = await fetch('https://api.github.com/repos/sdiricco/fx2-logic/releases/latest', { headers: { Accept: 'application/vnd.github+json' } });
+    if (!r.ok) return;
+    const rel = await r.json();
+    const asset = (rel.assets || []).find((a) => /universal\.dmg$/.test(a.name));
+    if (!asset) return;
+    btn.href = asset.browser_download_url;
+    btn.textContent = `Download for macOS · ${rel.tag_name}`;
+    sub.innerHTML = `${(asset.size / 1048576).toFixed(1)} MB · macOS 11+, Apple silicon and Intel · MIT license · <a href="${rel.html_url}">release notes</a>`;
+  } catch (_) { /* keep the releases link */ }
+})();
+</script>
+</body>
+</html>

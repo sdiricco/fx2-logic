@@ -5,9 +5,10 @@
 //! - otherwise each pixel column asks "how many edges and how much high time do I
 //!   have?" through the channel indexes, and neighbouring identical columns are
 //!   merged into one segment or block.
+//!
 //! Either way it is at most a few thousand shapes per channel.
 
-use crate::analysis::{Capture, Column, BLOCK};
+use crate::analysis::{BLOCK, Capture, Column};
 use egui::{Align2, Color32, FontId, Pos2, Rect, Sense, Shape, Stroke, StrokeKind, Vec2};
 
 pub const LABEL_W: f32 = 170.0;
@@ -38,7 +39,11 @@ pub struct View {
 
 impl Default for View {
     fn default() -> Self {
-        View { start: 0.0, spp: 1.0, width: 800.0 }
+        View {
+            start: 0.0,
+            spp: 1.0,
+            width: 800.0,
+        }
     }
 }
 
@@ -65,7 +70,9 @@ impl View {
     fn clamp(&mut self, len: u64) {
         let vis = self.width as f64 * self.spp;
         let margin = vis * 0.25;
-        self.start = self.start.clamp(-margin, (len as f64 - vis + margin).max(-margin));
+        self.start = self
+            .start
+            .clamp(-margin, (len as f64 - vis + margin).max(-margin));
     }
     /// Visible range in whole samples, clamped to the capture.
     pub fn sample_range(&self, len: u64) -> (u64, u64) {
@@ -94,7 +101,15 @@ pub fn nice_step(raw: f64) -> f64 {
     let exp = raw.log10().floor();
     let base = 10f64.powf(exp);
     let m = raw / base;
-    let n = if m <= 1.0 { 1.0 } else if m <= 2.0 { 2.0 } else if m <= 5.0 { 5.0 } else { 10.0 };
+    let n = if m <= 1.0 {
+        1.0
+    } else if m <= 2.0 {
+        2.0
+    } else if m <= 5.0 {
+        5.0
+    } else {
+        10.0
+    };
     n * base
 }
 
@@ -129,7 +144,15 @@ pub fn fmt_tick(t: f64, step: f64) -> String {
         return "0".into();
     }
     let m = t.abs().max(step);
-    let (unit, name) = if m >= 1.0 { (1.0, "s") } else if m >= 1e-3 { (1e-3, "ms") } else if m >= 1e-6 { (1e-6, "µs") } else { (1e-9, "ns") };
+    let (unit, name) = if m >= 1.0 {
+        (1.0, "s")
+    } else if m >= 1e-3 {
+        (1e-3, "ms")
+    } else if m >= 1e-6 {
+        (1e-6, "µs")
+    } else {
+        (1e-9, "ns")
+    };
     let decimals = (-(step / unit).log10()).ceil().clamp(0.0, 9.0) as usize;
     format!("{:.*} {}", decimals, t / unit, name)
 }
@@ -146,7 +169,13 @@ pub fn fmt_freq(f: f64) -> String {
 
 /// Draws the view and handles zoom, pan and cursors. Returns true if the user panned
 /// (scrolled sideways, dragged or fitted): in live mode that stops following the end.
-pub fn show(ui: &mut egui::Ui, cap: &Capture, view: &mut View, rows: &[Row], cur: &mut Cursors) -> bool {
+pub fn show(
+    ui: &mut egui::Ui,
+    cap: &Capture,
+    view: &mut View,
+    rows: &[Row],
+    cur: &mut Cursors,
+) -> bool {
     let avail = ui.available_size();
     let height = (RULER_H + rows.len() as f32 * ROW_H).max(avail.y);
     let (rect, resp) = ui.allocate_exact_size(Vec2::new(avail.x, height), Sense::click_and_drag());
@@ -176,7 +205,8 @@ pub fn show(ui: &mut egui::Ui, cap: &Capture, view: &mut View, rows: &[Row], cur
     } else {
         cur.hover = None;
     }
-    if resp.dragged_by(egui::PointerButton::Primary) || resp.dragged_by(egui::PointerButton::Middle) {
+    if resp.dragged_by(egui::PointerButton::Primary) || resp.dragged_by(egui::PointerButton::Middle)
+    {
         view.pan(resp.drag_delta().x, len);
         panned = true;
     }
@@ -197,8 +227,15 @@ pub fn show(ui: &mut egui::Ui, cap: &Capture, view: &mut View, rows: &[Row], cur
     // ---- Background, ruler, grid ---------------------------------------------
     let bg = Color32::from_rgb(0x14, 0x17, 0x1c);
     painter.rect_filled(rect, 0.0, bg);
-    painter.rect_filled(Rect::from_min_max(rect.min, Pos2::new(plot.left(), rect.bottom())), 0.0, Color32::from_rgb(0x1b, 0x1f, 0x26));
-    let ruler = Rect::from_min_max(Pos2::new(plot.left(), rect.top()), Pos2::new(rect.right(), rect.top() + RULER_H));
+    painter.rect_filled(
+        Rect::from_min_max(rect.min, Pos2::new(plot.left(), rect.bottom())),
+        0.0,
+        Color32::from_rgb(0x1b, 0x1f, 0x26),
+    );
+    let ruler = Rect::from_min_max(
+        Pos2::new(plot.left(), rect.top()),
+        Pos2::new(rect.right(), rect.top() + RULER_H),
+    );
     painter.rect_filled(ruler, 0.0, Color32::from_rgb(0x1b, 0x1f, 0x26));
 
     let x_of = |s: f64| plot.left() + ((s - view.start) / view.spp) as f32;
@@ -210,7 +247,11 @@ pub fn show(ui: &mut egui::Ui, cap: &Capture, view: &mut View, rows: &[Row], cur
     while t <= t1 {
         let x = x_of(t * cap.rate);
         if x >= plot.left() {
-            painter.vline(x, plot.top() + RULER_H * 0.55..=plot.bottom(), Stroke::new(1.0, grid));
+            painter.vline(
+                x,
+                plot.top() + RULER_H * 0.55..=plot.bottom(),
+                Stroke::new(1.0, grid),
+            );
             painter.text(
                 Pos2::new(x + 3.0, rect.top() + 4.0),
                 Align2::LEFT_TOP,
@@ -225,7 +266,11 @@ pub fn show(ui: &mut egui::Ui, cap: &Capture, view: &mut View, rows: &[Row], cur
     for s in [0.0, len as f64] {
         let x = x_of(s);
         if x >= plot.left() && x <= plot.right() {
-            painter.vline(x, plot.top()..=plot.bottom(), Stroke::new(1.0, Color32::from_rgb(0x55, 0x30, 0x30)));
+            painter.vline(
+                x,
+                plot.top()..=plot.bottom(),
+                Stroke::new(1.0, Color32::from_rgb(0x55, 0x30, 0x30)),
+            );
         }
     }
 
@@ -235,11 +280,27 @@ pub fn show(ui: &mut egui::Ui, cap: &Capture, view: &mut View, rows: &[Row], cur
         let top = rect.top() + RULER_H + i as f32 * ROW_H;
         let y_hi = top + 9.0;
         let y_lo = top + ROW_H - 9.0;
-        painter.hline(rect.left()..=rect.right(), top + ROW_H, Stroke::new(1.0, Color32::from_rgb(0x22, 0x26, 0x2d)));
-        painter.text(Pos2::new(rect.left() + 10.0, top + ROW_H / 2.0), Align2::LEFT_CENTER, row.name, FontId::proportional(13.0), row.color);
+        painter.hline(
+            rect.left()..=rect.right(),
+            top + ROW_H,
+            Stroke::new(1.0, Color32::from_rgb(0x22, 0x26, 0x2d)),
+        );
+        painter.text(
+            Pos2::new(rect.left() + 10.0, top + ROW_H / 2.0),
+            Align2::LEFT_CENTER,
+            row.name,
+            FontId::proportional(13.0),
+            row.color,
+        );
         let tag = format!("D{}", row.ch);
         if row.name != tag {
-            painter.text(Pos2::new(plot.left() - 8.0, top + ROW_H / 2.0), Align2::RIGHT_CENTER, tag, FontId::monospace(11.0), Color32::from_gray(110));
+            painter.text(
+                Pos2::new(plot.left() - 8.0, top + ROW_H / 2.0),
+                Align2::RIGHT_CENTER,
+                tag,
+                FontId::monospace(11.0),
+                Color32::from_gray(110),
+            );
         }
         if vb <= va {
             continue;
@@ -252,12 +313,22 @@ pub fn show(ui: &mut egui::Ui, cap: &Capture, view: &mut View, rows: &[Row], cur
         let x = x_of(s);
         if x >= plot.left() && x <= plot.right() {
             painter.vline(x, plot.top()..=plot.bottom(), Stroke::new(1.5, color));
-            painter.text(Pos2::new(x + 3.0, plot.top() + RULER_H - 2.0), Align2::LEFT_BOTTOM, label, FontId::proportional(12.0), color);
+            painter.text(
+                Pos2::new(x + 3.0, plot.top() + RULER_H - 2.0),
+                Align2::LEFT_BOTTOM,
+                label,
+                FontId::proportional(12.0),
+                color,
+            );
         }
     };
     if let Some(h) = cur.hover {
         let x = x_of(h);
-        painter.vline(x, plot.top() + RULER_H..=plot.bottom(), Stroke::new(1.0, Color32::from_white_alpha(40)));
+        painter.vline(
+            x,
+            plot.top() + RULER_H..=plot.bottom(),
+            Stroke::new(1.0, Color32::from_white_alpha(40)),
+        );
     }
     if let Some(a) = cur.a {
         cursor_line(a, CURSOR_A, "A");
@@ -265,13 +336,28 @@ pub fn show(ui: &mut egui::Ui, cap: &Capture, view: &mut View, rows: &[Row], cur
     if let Some(b) = cur.b {
         cursor_line(b, CURSOR_B, "B");
     }
-    painter.rect_stroke(rect, 0.0, Stroke::new(1.0, Color32::from_rgb(0x2a, 0x2f, 0x38)), StrokeKind::Inside);
+    painter.rect_stroke(
+        rect,
+        0.0,
+        Stroke::new(1.0, Color32::from_rgb(0x2a, 0x2f, 0x38)),
+        StrokeKind::Inside,
+    );
 
     panned
 }
 
 #[allow(clippy::too_many_arguments)]
-fn draw_channel(painter: &egui::Painter, cap: &Capture, row: &Row, view: &View, plot: Rect, va: u64, vb: u64, y_hi: f32, y_lo: f32) {
+fn draw_channel(
+    painter: &egui::Painter,
+    cap: &Capture,
+    row: &Row,
+    view: &View,
+    plot: Rect,
+    va: u64,
+    vb: u64,
+    y_hi: f32,
+    y_lo: f32,
+) {
     let ch = &cap.channels[row.ch];
     let stroke = Stroke::new(1.5, row.color);
     let x_of = |s: f64| plot.left() + ((s - view.start) / view.spp) as f32;
@@ -315,9 +401,14 @@ fn draw_channel(painter: &egui::Painter, cap: &Capture, row: &Row, view: &View, 
     // Far zoomed out: bounds snapped to blocks, reads from the block index only.
     let use_blocks = ch.has_blocks() && view.spp >= 4.0 * BLOCK as f64;
     let (bounds, cols): (Vec<u64>, Vec<Column>) = if use_blocks {
-        let blk: Vec<usize> = (px0..=px1).map(|px| ((bound(px) + BLOCK / 2) / BLOCK) as usize).collect();
+        let blk: Vec<usize> = (px0..=px1)
+            .map(|px| ((bound(px) + BLOCK / 2) / BLOCK) as usize)
+            .collect();
         let cols = ch.scan_blocks(&blk);
-        (blk.iter().map(|&b| (b as u64 * BLOCK).min(vb)).collect(), cols)
+        (
+            blk.iter().map(|&b| (b as u64 * BLOCK).min(vb)).collect(),
+            cols,
+        )
     } else {
         let b: Vec<u64> = (px0..=px1).map(bound).collect();
         let cols = ch.scan_columns(&b);
@@ -325,11 +416,23 @@ fn draw_channel(painter: &egui::Painter, cap: &Capture, row: &Row, view: &View, 
     };
     for (i, c) in cols.into_iter().enumerate() {
         let (a, b) = (bounds[i], bounds[i + 1]);
-        let col = if c.edges > 0 { Col::Busy } else if c.level { Col::High } else { Col::Low };
-        let h = if col == Col::Busy && b > a { c.high as f32 / (b - a) as f32 * span } else { 0.0 };
+        let col = if c.edges > 0 {
+            Col::Busy
+        } else if c.level {
+            Col::High
+        } else {
+            Col::Low
+        };
+        let h = if col == Col::Busy && b > a {
+            c.high as f32 / (b - a) as f32 * span
+        } else {
+            0.0
+        };
         let x = plot.left() + (px0 + i as i64) as f32;
         match runs.last_mut() {
-            Some(last) if last.0 == col && (col != Col::Busy || (last.3 - h).abs() < 0.5) => last.2 = x + 1.0,
+            Some(last) if last.0 == col && (col != Col::Busy || (last.3 - h).abs() < 0.5) => {
+                last.2 = x + 1.0
+            }
             _ => runs.push((col, x, x + 1.0, h)),
         }
     }
@@ -339,17 +442,26 @@ fn draw_channel(painter: &egui::Painter, cap: &Capture, row: &Row, view: &View, 
         let (x0, x1) = (x0.max(plot.left()), x1.min(plot.right()));
         match col {
             Col::Busy => {
-                painter.rect_filled(Rect::from_min_max(Pos2::new(x0, y_hi), Pos2::new(x1, y_lo)), 0.0, envelope);
-                painter.rect_filled(Rect::from_min_max(Pos2::new(x0, y_lo - h), Pos2::new(x1, y_lo)), 0.0, fill);
+                painter.rect_filled(
+                    Rect::from_min_max(Pos2::new(x0, y_hi), Pos2::new(x1, y_lo)),
+                    0.0,
+                    envelope,
+                );
+                painter.rect_filled(
+                    Rect::from_min_max(Pos2::new(x0, y_lo - h), Pos2::new(x1, y_lo)),
+                    0.0,
+                    fill,
+                );
                 painter.hline(x0..=x1, y_hi, thin);
                 painter.hline(x0..=x1, y_lo, thin);
             }
             Col::High | Col::Low => {
                 let yy = y(col == Col::High);
-                if let Some(p) = prev {
-                    if p != col && p != Col::Busy {
-                        painter.vline(x0, y_hi..=y_lo, stroke);
-                    }
+                if let Some(p) = prev
+                    && p != col
+                    && p != Col::Busy
+                {
+                    painter.vline(x0, y_hi..=y_lo, stroke);
                 }
                 painter.hline(x0..=x1, yy, stroke);
             }
@@ -382,7 +494,11 @@ mod tests {
 
     #[test]
     fn zoom_keeps_point_under_mouse() {
-        let mut v = View { start: 1000.0, spp: 10.0, width: 1000.0 };
+        let mut v = View {
+            start: 1000.0,
+            spp: 10.0,
+            width: 1000.0,
+        };
         let s_before = v.start + 300.0 * v.spp;
         v.zoom_at(0.5, 300.0, 1_000_000);
         let s_after = v.start + 300.0 * v.spp;

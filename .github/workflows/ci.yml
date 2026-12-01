@@ -1,0 +1,26 @@
+name: CI
+
+# Fast checks on every push and pull request: format, Clippy, tests.
+# macOS runner: the app targets macOS and needs no extra system libraries there.
+on:
+  push:
+    branches: [master]
+  pull_request:
+
+jobs:
+  check:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+      - uses: Swatinem/rust-cache@v2
+      - name: Format
+        run: cargo fmt --check
+      - name: Clippy
+        run: cargo clippy --all-targets --locked -- -D warnings
+      # Release mode like the local runs; the timing limits of the performance
+      # test are skipped on CI (the CI variable is set by GitHub Actions).
+      - name: Test
+        run: cargo test --release --locked

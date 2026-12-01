@@ -1,0 +1,84 @@
+name: Release
+
+# Every "vX.Y.Z" tag builds the universal macOS app (Apple silicon + Intel),
+# signs it with the Developer ID, notarizes it with Apple and publishes the
+# .dmg as a GitHub release. The build itself is scripts/bundle-macos.sh, the
+# same script used for local releases (scripts/release-macos.sh).
+#
+# Secrets (same names as RustNotes):
+#   APPLE_CERTIFICATE           Developer ID Application .p12, base64
+#   APPLE_CERTIFICATE_PASSWORD  its password
+#   APPLE_SIGNING_IDENTITY      "Developer ID Application: Name (TEAMID)"
+#   APPLE_API_ISSUER, APPLE_API_KEY, APPLE_API_KEY_CONTENT  App Store Connect API key
+#
+# After the release, bump the Homebrew cask with scripts/update-tap.sh.
+on:
+  push:
+    tags:
+      - 'v*'
+
+permissions:
+  contents: write
+
+jobs:
+  release-mac:
+    runs-on: macos-latest
+    env:
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      TAG: ${{ github.ref_name }}
+    steps:
+      - uses: actions/checkout@v4
+
+      # A local release (scripts/release-macos.sh) pushes the tag after
+      # uploading the .dmg: nothing left to do in that case.
+      - name: Already released?
+        id: done
+        run: |
+          if gh release view "$TAG" --json assets -q '.assets[].name' 2>/dev/null | grep -q 'universal\.dmg$'; then
+            echo "skip=true" >> "$GITHUB_OUTPUT"
+            echo "Release $TAG already has a .dmg, skipping."
+          fi
+
+      - uses: dtolnay/rust-toolchain@stable
+        if: steps.done.outputs.skip != 'true'
+        with:
+          targets: aarch64-apple-darwin,x86_64-apple-darwin
+
+      - name: Import Developer ID certificate and API key
+        if: steps.done.outputs.skip != 'true'
+        env:
+          APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
+          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+          APPLE_API_KEY_CONTENT: ${{ secrets.APPLE_API_KEY_CONTENT }}
+        run: |
+          KC="$RUNNER_TEMP/build.keychain-db"
+          KC_PASS=$(openssl rand -hex 16)
+          echo "$APPLE_CERTIFICATE" | base64 --decode > "$RUNNER_TEMP/cert.p12"
+          security create-keychain -p "$KC_PASS" "$KC"
+          security set-keychain-settings -lut 3600 "$KC"
+          security unlock-keychain -p "$KC_PASS" "$KC"
+          security import "$RUNNER_TEMP/cert.p12" -k "$KC" -P "$APPLE_CERTIFICATE_PASSWORD" -T /usr/bin/codesign
+          security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$KC_PASS" "$KC" >/dev/null
+          security list-keychains -d user -s "$KC" $(security list-keychains -d user | tr -d '"')
+          rm "$RUNNER_TEMP/cert.p12"
+          echo "$APPLE_API_KEY_CONTENT" > "$RUNNER_TEMP/AuthKey.p8"
+          echo "APPLE_API_KEY_PATH=$RUNNER_TEMP/AuthKey.p8" >> "$GITHUB_ENV"
+
+      - name: Build, sign, notarize
+        if: steps.done.outputs.skip != 'true'
+        env:
+          APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
+          APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
+          APPLE_API_KEY: ${{ secrets.APPLE_API_KEY }}
+        run: scripts/bundle-macos.sh
+
+      - name: Publish release
+        if: steps.done.outputs.skip != 'true'
+        run: |
+          DMG=$(ls target/dist/*_universal.dmg)
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" "$DMG" --clobber
+          else
+            gh release create "$TAG" "$DMG" --title "FX2 Logic $TAG" --notes-file scripts/release-notes.md
+          fi
+          shasum -a 256 "$DMG"
