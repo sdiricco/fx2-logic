@@ -109,7 +109,7 @@ pub struct App {
 }
 
 /// Arguments to exercise the UI without a logic analyzer:
-/// `--demo`, `--open <file.fx2l|file.sr>`, `--device <spec>`, `--rate <Hz>`, `--capture`, `--trigger none|D<n>r|D<n>f`,
+/// `--demo`, `--open <file.psc|file.fx2l|file.sr>`, `--device <spec>`, `--rate <Hz>`, `--capture`, `--trigger none|D<n>r|D<n>f`,
 /// `--view <start_ms>,<end_ms>`, `--tab ramp`, `--screenshot <file.png>`.
 #[derive(Default)]
 struct TestArgs {
@@ -766,7 +766,7 @@ impl App {
             }
             if ui.add_enabled(!busy, egui::Button::new("Open…")).clicked()
                 && let Some(path) = rfd::FileDialog::new()
-                    .add_filter("Capture", &["fx2l", "sr"])
+                    .add_filter("Capture", &["psc", "fx2l", "sr"])
                     .pick_file()
             {
                 let loaded = if path.extension().is_some_and(|e| e == "sr") {
@@ -788,8 +788,8 @@ impl App {
                 && let (Some(cap), Some(path)) = (
                     &self.cap,
                     rfd::FileDialog::new()
-                        .add_filter("Capture", &["fx2l"])
-                        .set_file_name("capture.fx2l")
+                        .add_filter("Capture", &["psc"])
+                        .set_file_name("capture.psc")
                         .save_file(),
                 )
             {

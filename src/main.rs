@@ -1,4 +1,5 @@
-//! FX2 Logic: a logic analyzer front-end for cheap Cypress FX2 based devices
+//! Probescope: a logic analyzer and oscilloscope front-end, built for cheap Cypress
+//! FX2 based logic analyzers and working with any sigrok device
 //! (8-channel, 24 MHz Saleae clones). Acquisition goes through sigrok-cli
 //! (fx2lafw driver); analysis and rendering are our own.
 
@@ -75,7 +76,7 @@ fn main() -> eframe::Result {
     }
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
-            .with_title("FX2 Logic")
+            .with_title("Probescope")
             .with_inner_size([1400.0, 900.0])
             .with_min_inner_size([900.0, 600.0])
             .with_icon(
@@ -85,7 +86,7 @@ fn main() -> eframe::Result {
         ..Default::default()
     };
     eframe::run_native(
-        "FX2 Logic",
+        "Probescope",
         options,
         Box::new(|cc| Ok(Box::new(app::App::new(cc)))),
     )

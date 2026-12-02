@@ -628,7 +628,7 @@ pub fn start(req: CaptureRequest, repaint: impl Fn() + Send + 'static) -> Captur
     }
     // With analog channels sigrok-cli writes a session file (its CSV output mixes
     // up analog and logic data in version 0.5); logic only streams raw binary.
-    let sr_file = std::env::temp_dir().join(format!("fx2logic-{}.sr", std::process::id()));
+    let sr_file = std::env::temp_dir().join(format!("probescope-{}.sr", std::process::id()));
     if dev.has_analog() {
         let _ = std::fs::remove_file(&sr_file);
         cmd.args(["-O", "srzip", "-o"]).arg(&sr_file);
@@ -1026,6 +1026,7 @@ pub fn demo(rate: f64, seconds: f64) -> Capture {
 
 // ---- File ------------------------------------------------------------------------
 
+/// Capture files (.psc; .fx2l from FX2 Logic, the old name, use the same format).
 /// Version 1: logic channels only. Version 2 adds channel names and analog channels.
 const MAGIC: &[u8; 8] = b"FX2LOGIC";
 const MAGIC2: &[u8; 8] = b"FX2LOGI2";
@@ -1066,7 +1067,9 @@ pub fn load(path: &Path) -> Result<Capture, String> {
     let bytes = std::fs::read(path).map_err(|e| e.to_string())?;
     let v2 = bytes.starts_with(MAGIC2);
     if !v2 && !bytes.starts_with(MAGIC) {
-        return Err("Unrecognised format (expected an .fx2l file saved by this program)".into());
+        return Err(
+            "Unrecognised format (expected a .psc or .fx2l file saved by this program)".into(),
+        );
     }
     let mut pos = MAGIC.len();
     let take = |p: &mut usize, n: usize| -> Result<&[u8], String> {
@@ -1148,7 +1151,7 @@ mod tests {
     #[test]
     fn save_and_load_roundtrip() {
         let c = demo(1e6, 1.0);
-        let path = std::env::temp_dir().join("fx2logic_test.fx2l");
+        let path = std::env::temp_dir().join("probescope_test.psc");
         save(&c, &path).unwrap();
         let l = load(&path).unwrap();
         assert_eq!(l.len, c.len);

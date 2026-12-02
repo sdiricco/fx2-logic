@@ -1250,18 +1250,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "fx2-logic"
-version = "0.1.0"
-dependencies = [
- "eframe",
- "egui",
- "egui_plot",
- "png",
- "rfd",
- "zip",
-]
-
-[[package]]
 name = "gethostname"
 version = "1.1.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2595,6 +2583,18 @@ name = "presser"
 version = "0.3.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "e8cf8e6a8aa66ce33f63993ffc4ea4271eb5b0530a9002db8455ea6050c77bfa"
+
+[[package]]
+name = "probescope"
+version = "0.2.0"
+dependencies = [
+ "eframe",
+ "egui",
+ "egui_plot",
+ "png",
+ "rfd",
+ "zip",
+]
 
 [[package]]
 name = "proc-macro-crate"

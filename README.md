@@ -1,12 +1,14 @@
-# FX2 Logic
+# Probescope
 
-[![CI](https://github.com/sdiricco/fx2-logic/actions/workflows/ci.yml/badge.svg)](https://github.com/sdiricco/fx2-logic/actions/workflows/ci.yml)
+[![CI](https://github.com/sdiricco/probescope/actions/workflows/ci.yml/badge.svg)](https://github.com/sdiricco/probescope/actions/workflows/ci.yml)
 ![macOS](https://img.shields.io/badge/macOS-11%2B-success)
 ![License: MIT](https://img.shields.io/badge/license-MIT-blue)
 
-**Website: [sdiricco.github.io/fx2-logic](https://sdiricco.github.io/fx2-logic/)**
+**Website: [sdiricco.github.io/probescope](https://sdiricco.github.io/probescope/)**
 
-<img alt="FX2 Logic" src="docs/assets/overview.png" width="900">
+*Formerly FX2 Logic.*
+
+<img alt="Probescope" src="docs/assets/overview.png" width="900">
 
 A fast desktop front-end for logic analyzers and oscilloscopes, built for the **cheap Cypress
 FX2 based logic analyzers** (the common 8-channel / 24 MHz Saleae clones) and working with
@@ -34,20 +36,22 @@ with millions of edges, with automatic frequency, duty-cycle and voltage measure
   modulation).
 - **Cursors** A and B with Δt and 1/Δt; levels of every channel under the mouse.
 - **Editable channel names**, show/hide channels.
-- **Save / Open** captures (`.fx2l` files store only the edges, so they stay small) and
+- **Save / Open** captures (`.psc` files store only the edges of logic channels, so they
+  stay small; `.fx2l` files from FX2 Logic still open) and
   **open sigrok / PulseView session files** (`.sr`).
 - **Demo** signals to try everything without hardware.
 
 ## Install (macOS)
 
 ```bash
-brew trust sdiricco/fx2-logic      # once, Homebrew requires it for third-party taps
-brew install --cask sdiricco/fx2-logic/fx2-logic
+brew trust sdiricco/probescope     # once, Homebrew requires it for third-party taps
+brew install --cask sdiricco/probescope/probescope
 ```
 
 This installs the app and `sigrok-cli` (the logic analyzer driver, which includes the
-`fx2lafw` firmware). Upgrade with `brew upgrade --cask fx2-logic`. Alternatively download
-the `.dmg` from [Releases](https://github.com/sdiricco/fx2-logic/releases) and run
+`fx2lafw` firmware). Upgrade with `brew upgrade --cask probescope`. Coming from FX2 Logic 0.1.0? Run
+`brew uninstall --cask fx2-logic` first. Alternatively download
+the `.dmg` from [Releases](https://github.com/sdiricco/probescope/releases) and run
 `brew install sigrok-cli`. The app is signed with a Developer ID and notarized by Apple.
 No other drivers are needed: sigrok uploads the firmware to the device automatically.
 
@@ -158,7 +162,7 @@ Bump `version` in `Cargo.toml`, commit, then either:
 
 - `scripts/release-macos.sh` — builds the universal app on this Mac, signs it with the
   Developer ID, notarizes and staples the `.dmg`, creates the GitHub release `vX.Y.Z` and
-  updates the Homebrew cask ([sdiricco/homebrew-fx2-logic](https://github.com/sdiricco/homebrew-fx2-logic)).
+  updates the Homebrew cask ([sdiricco/homebrew-probescope](https://github.com/sdiricco/homebrew-probescope)).
   Apple credentials are read from `~/.private_keys/rustnotes-notarize.env`, never from the repo.
 - or push a `vX.Y.Z` tag: `.github/workflows/release.yml` does the same in GitHub Actions
   (secrets `APPLE_*`), then run `scripts/update-tap.sh X.Y.Z path/to.dmg` for the cask.
@@ -169,7 +173,7 @@ The landing page is `docs/index.html` (GitHub Pages, `master` branch, `/docs`).
 | File | Contents |
 |---|---|
 | `src/analysis.rs` | edges, prefix sums, block index, analog min/max pyramid, measurements |
-| `src/capture.rs` | devices, sigrok-cli capture and live, `.sr` reader, demo signals, `.fx2l` save/open |
+| `src/capture.rs` | devices, sigrok-cli capture and live, `.sr` reader, demo signals, `.psc` save/open |
 | `src/wave.rs` | waveform view, ruler, cursors, zoom |
 | `src/app.rs` | window: toolbar, channels, measurements, duty plot |
 

@@ -79,6 +79,6 @@ jobs:
           if gh release view "$TAG" >/dev/null 2>&1; then
             gh release upload "$TAG" "$DMG" --clobber
           else
-            gh release create "$TAG" "$DMG" --title "FX2 Logic $TAG" --notes-file scripts/release-notes.md
+            gh release create "$TAG" "$DMG" --title "Probescope $TAG" --notes-file scripts/release-notes.md
           fi
           shasum -a 256 "$DMG"

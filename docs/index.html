@@ -3,11 +3,11 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>FX2 Logic — a fast logic analyzer app for cheap FX2 analyzers</title>
-<meta name="description" content="FX2 Logic turns the common 8-channel, 24 MHz FX2 logic analyzer into a fast, pleasant tool: smooth zoom over millions of edges, live recording, automatic frequency and duty-cycle measurements. Free and open source, for macOS.">
-<meta property="og:title" content="FX2 Logic">
+<title>Probescope — a fast logic analyzer and oscilloscope app</title>
+<meta name="description" content="Probescope turns the common 8-channel, 24 MHz FX2 logic analyzer, and any sigrok device, into a fast, pleasant tool: smooth zoom over millions of edges, live recording, analog channels, automatic frequency, duty-cycle and voltage measurements. Free and open source, for macOS.">
+<meta property="og:title" content="Probescope">
 <meta property="og:description" content="A fast logic analyzer app for cheap 8-channel FX2 analyzers. Free and open source.">
-<meta property="og:image" content="https://sdiricco.github.io/fx2-logic/assets/overview.png">
+<meta property="og:image" content="https://sdiricco.github.io/probescope/assets/overview.png">
 <link rel="icon" href="assets/icon.png">
 <style>
   :root {
@@ -76,26 +76,26 @@
 <body>
 <div class="wrap">
   <header>
-    <a class="brand" href="#"><img src="assets/icon.png" alt="">FX2 Logic</a>
+    <a class="brand" href="#"><img src="assets/icon.png" alt="">Probescope</a>
     <nav>
       <a href="#features">Features</a>
       <a href="#speed">Speed</a>
       <a href="#install">Install</a>
-      <a href="https://github.com/sdiricco/fx2-logic">GitHub</a>
+      <a href="https://github.com/sdiricco/probescope">GitHub</a>
     </nav>
   </header>
 
   <section class="hero">
     <h1>Your $10 logic analyzer,<br><em>finally pleasant to use.</em></h1>
-    <p class="lead">FX2 Logic is a fast desktop app for the common 8-channel, 24&nbsp;MHz FX2 logic analyzers. Smooth zoom over millions of edges, live recording, and frequency and duty cycle measured for you. Free and open source.</p>
+    <p class="lead">Probescope is a fast desktop app for the common 8-channel, 24&nbsp;MHz FX2 logic analyzers, and for any device sigrok supports. Smooth zoom over millions of edges, live recording, analog channels, and frequency, duty cycle and voltages measured for you. Free and open source. Formerly FX2 Logic.</p>
     <div class="cta">
-      <a class="btn primary" id="dl" href="https://github.com/sdiricco/fx2-logic/releases/latest">Download for macOS</a>
+      <a class="btn primary" id="dl" href="https://github.com/sdiricco/probescope/releases/latest">Download for macOS</a>
       <a class="btn" href="#install">Install with Homebrew</a>
     </div>
     <p class="sub" id="dl-sub">Latest release on GitHub · macOS 11+, Apple silicon and Intel · MIT license</p>
 
     <div class="shot">
-      <img src="assets/overview.png" alt="FX2 Logic: eight channels, a PWM ramp, measurements table">
+      <img src="assets/overview.png" alt="Probescope: eight channels, a PWM ramp, measurements table">
     </div>
   </section>
 
@@ -110,7 +110,9 @@
       <div class="card"><h3>Duty over time</h3><p>Plot the average duty cycle per window of 1 to 100 ms. Perfect to check a motor ramp or a dimmer curve.</p></div>
       <div class="card"><h3>Triggers and cursors</h3><p>Start a capture on the rising or falling edge of any channel. Two cursors give Δt and 1/Δt; hover to read every level.</p></div>
       <div class="card"><h3>Small files</h3><p>Captures are saved as edges only, not raw samples. A 20 kHz PWM recorded at 4 MHz is about a hundred times smaller.</p></div>
-      <div class="card"><h3>Your names, your channels</h3><p>Rename channels after the signals they carry, hide the ones you do not need.</p></div>
+      <div class="card"><h3>Any sigrok device</h3><p>FX2 analyzers are found automatically. Other USB, serial and network instruments supported by sigrok work too, with up to 64 logic channels.</p></div>
+      <div class="card"><h3>Analog channels</h3><p>Oscilloscopes and mixed-signal devices: waveforms that stay fast at any zoom, with min, max, peak-peak, mean, RMS and frequency.</p></div>
+      <div class="card"><h3>Opens PulseView files</h3><p>sigrok session files (.sr) open directly. Rename channels after the signals they carry and hide the ones you do not need.</p></div>
     </div>
     <div class="two" style="margin-top:14px">
       <div>
@@ -140,9 +142,9 @@
     <h2>Install</h2>
     <p class="kicker">Homebrew installs the app and <code>sigrok-cli</code>, the driver it uses to talk to the analyzer.</p>
     <pre><span class="c"># Homebrew (macOS)</span>
-brew trust sdiricco/fx2-logic      <span class="c"># once, required for third-party taps</span>
-brew install --cask sdiricco/fx2-logic/fx2-logic</pre>
-    <p class="caption">Or download the .dmg above, drag FX2 Logic to Applications and run <code>brew install sigrok-cli</code>.</p>
+brew trust sdiricco/probescope     <span class="c"># once, required for third-party taps</span>
+brew install --cask sdiricco/probescope/probescope</pre>
+    <p class="caption">Or download the .dmg above, drag Probescope to Applications and run <code>brew install sigrok-cli</code>. Coming from FX2 Logic? Run <code>brew uninstall --cask fx2-logic</code> first.</p>
 
     <div style="height:28px"></div>
     <h2 style="font-size:20px">Wiring</h2>
@@ -156,16 +158,16 @@ brew install --cask sdiricco/fx2-logic/fx2-logic</pre>
     <h2 style="font-size:20px">The honest part</h2>
     <ul class="honest">
       <li><strong>macOS only for now.</strong> The app is signed with a Developer ID and notarized by Apple, so it opens normally. It is built for Apple silicon and Intel.</li>
-      <li><strong>It needs <code>sigrok-cli</code>.</strong> Acquisition goes through sigrok's <code>fx2lafw</code> driver; Homebrew installs it for you. Close PulseView before capturing: only one program at a time can use the analyzer.</li>
-      <li><strong>Cheap hardware, real limits.</strong> 8 digital channels, no analog inputs. For long or live recordings stay at 8 MHz or less, or the USB link may drop data (the app warns you).</li>
+      <li><strong>It needs <code>sigrok-cli</code>.</strong> Acquisition goes through sigrok's drivers (<code>fx2lafw</code> for FX2 analyzers); Homebrew installs it for you. Devices other than FX2 analyzers and the sigrok demo have not been tested yet. Close PulseView before capturing: only one program at a time can use the analyzer.</li>
+      <li><strong>Cheap hardware, real limits.</strong> FX2 analyzers have 8 digital channels and no analog inputs. For long or live recordings stay at 8 MHz or less, or the USB link may drop data (the app warns you).</li>
       <li><strong>No protocol decoders yet</strong> (UART, I2C, SPI), and no trigger in live mode.</li>
       <li><strong>This is a 0.x release</strong>, born to debug the motor drivers of a home project. Bug reports are very welcome.</li>
     </ul>
   </section>
 
   <footer>
-    <span>FX2 Logic · MIT license · made by <a href="https://github.com/sdiricco">Simone Di Ricco</a></span>
-    <span><a href="https://github.com/sdiricco/fx2-logic">Source</a> · <a href="https://github.com/sdiricco/fx2-logic/issues">Issues</a> · <a href="https://github.com/sdiricco/fx2-logic/releases">Releases</a></span>
+    <span>Probescope · MIT license · made by <a href="https://github.com/sdiricco">Simone Di Ricco</a></span>
+    <span><a href="https://github.com/sdiricco/probescope">Source</a> · <a href="https://github.com/sdiricco/probescope/issues">Issues</a> · <a href="https://github.com/sdiricco/probescope/releases">Releases</a></span>
   </footer>
 </div>
 
@@ -175,7 +177,7 @@ brew install --cask sdiricco/fx2-logic/fx2-logic</pre>
 (async () => {
   const btn = document.getElementById('dl'), sub = document.getElementById('dl-sub');
   try {
-    const r = await fetch('https://api.github.com/repos/sdiricco/fx2-logic/releases/latest', { headers: { Accept: 'application/vnd.github+json' } });
+    const r = await fetch('https://api.github.com/repos/sdiricco/probescope/releases/latest', { headers: { Accept: 'application/vnd.github+json' } });
     if (!r.ok) return;
     const rel = await r.json();
     const asset = (rel.assets || []).find((a) => /universal\.dmg$/.test(a.name));

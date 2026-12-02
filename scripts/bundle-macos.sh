@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Builds "FX2 Logic.app" (universal: Apple silicon + Intel) and a .dmg in
+# Builds "Probescope.app" (universal: Apple silicon + Intel) and a .dmg in
 # target/dist/. With APPLE_SIGNING_IDENTITY set it also signs with the
 # Developer ID (hardened runtime) and, with the App Store Connect API key
 # (APPLE_API_KEY, APPLE_API_ISSUER, APPLE_API_KEY_PATH), notarizes and staples
@@ -9,13 +9,13 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
-NAME="FX2 Logic"
-BIN=fx2-logic
-BUNDLE_ID=io.github.sdiricco.fx2logic
+NAME="Probescope"
+BIN=probescope
+BUNDLE_ID=io.github.sdiricco.probescope
 VERSION=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
 DIST=target/dist
 APP="$DIST/$NAME.app"
-DMG="$DIST/FX2-Logic_${VERSION}_universal.dmg"
+DMG="$DIST/Probescope_${VERSION}_universal.dmg"
 
 echo "== build $VERSION (arm64 + x86_64) =="
 rustup target add aarch64-apple-darwin x86_64-apple-darwin >/dev/null

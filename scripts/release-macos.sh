@@ -23,13 +23,13 @@ TAG="v$VERSION"
 [[ -z "$(git status --porcelain)" ]] || { echo "working tree not clean" >&2; exit 1; }
 
 scripts/bundle-macos.sh
-DMG="target/dist/FX2-Logic_${VERSION}_universal.dmg"
+DMG="target/dist/Probescope_${VERSION}_universal.dmg"
 
 git tag -f "$TAG" && git push -f origin "$TAG"
 if gh release view "$TAG" >/dev/null 2>&1; then
   gh release upload "$TAG" "$DMG" --clobber
 else
-  gh release create "$TAG" "$DMG" --title "FX2 Logic $TAG" --notes-file scripts/release-notes.md
+  gh release create "$TAG" "$DMG" --title "Probescope $TAG" --notes-file scripts/release-notes.md
 fi
 
 scripts/update-tap.sh "$VERSION" "$DMG"

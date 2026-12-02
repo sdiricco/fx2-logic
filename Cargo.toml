@@ -1,10 +1,10 @@
 [package]
-name = "fx2-logic"
-version = "0.1.0"
+name = "probescope"
+version = "0.2.0"
 edition = "2024"
-description = "Fast desktop front-end for cheap FX2 logic analyzers (8 channels, 24 MHz)"
+description = "Fast logic analyzer and oscilloscope app for FX2 analyzers and any sigrok device"
 license = "MIT"
-repository = "https://github.com/sdiricco/fx2-logic"
+repository = "https://github.com/sdiricco/probescope"
 
 [dependencies]
 eframe = "0.37.0"
