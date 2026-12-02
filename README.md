@@ -149,6 +149,7 @@ cargo run --release -- --capture --trigger none --screenshot c.png     # real ca
 cargo run --release -- --live 5 --screenshot l.png                     # 5 s live recording
 cargo run --release -- --device demo --rate 100000 --capture --screenshot a.png  # sigrok demo, analog
 cargo run --release -- --open capture.sr --screenshot s.png            # PulseView session file
+cargo run --release -- --measure fx2lafw 4000000 3                     # no window: print measurements
 ```
 
 ### Release
@@ -174,10 +175,9 @@ The landing page is `docs/index.html` (GitHub Pages, `master` branch, `/docs`).
 
 ## Limitations
 
-- Multi-device support is tested with sigrok's demo driver (logic, analog, 16 channels,
-  live, `.sr` files); FX2 analyzers were tested on real hardware up to v0.1.0. Other devices
-  use the same sigrok drivers as PulseView but have not been tried; some need extra firmware
-  (e.g. DSLogic).
+- Tested on a real FX2 analyzer (AZ-Delivery, 8 channels) and with sigrok's demo driver
+  (logic, analog, 16 channels, live, `.sr` files). Other devices use the same sigrok drivers
+  as PulseView but have not been tried; some need extra firmware (e.g. DSLogic).
 - FX2 analyzers: 8 digital channels, 24 MHz max, no analog inputs. At 24 MHz the USB link
   may not keep up for long captures: prefer 4–12 MHz.
 - Live recording on devices with analog channels records the analog channels only.

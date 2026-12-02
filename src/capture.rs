@@ -167,7 +167,11 @@ pub fn parse_show(spec: &str, text: &str) -> Result<Device, String> {
         .ok_or_else(|| explain_error(text, false))?;
     let desc = header
         .split_once(" - ")
-        .map(|(_, d)| d.split(" with ").next().unwrap_or(d).trim().to_string())
+        .map(|(_, d)| {
+            let d = d.split(" with ").next().unwrap_or(d);
+            // "Saleae Logic [S/N: …]": the serial number is noise in a menu.
+            d.split(" [S/N").next().unwrap_or(d).trim().to_string()
+        })
         .unwrap_or_else(|| spec.to_string());
     let all: Vec<String> = header
         .split_once(" channels: ")
@@ -286,9 +290,22 @@ fn rates_in_range(lo: u64, hi: u64) -> Vec<u64> {
 
 /// Queries a device (`sigrok-cli -d <spec> --show`). Can take a second or two
 /// (fx2lafw uploads its firmware first).
+///
+/// Right after a scan an FX2 analyzer is still re-enumerating with its new firmware
+/// and is briefly "not found": retry a few times before giving up.
 pub fn query(spec: &str) -> Result<Device, String> {
-    let text = run_cli(&["-d", spec, "--show"])?;
-    parse_show(spec, &text)
+    let mut last = Err(String::new());
+    for attempt in 0..4 {
+        if attempt > 0 {
+            std::thread::sleep(std::time::Duration::from_millis(700));
+        }
+        let text = run_cli(&["-d", spec, "--show"])?;
+        last = parse_show(spec, &text);
+        if last.is_ok() {
+            break;
+        }
+    }
+    last
 }
 
 // ---- Acquisition --------------------------------------------------------------------
@@ -1173,18 +1190,36 @@ Supported configuration options across all channel groups:
     captureratio: 20 (current)
 ";
 
+    /// Real output of an AZ-Delivery FX2 analyzer (sigrok-cli 0.7, libsigrok 0.5.2).
     const SHOW_FX2: &str = "Driver functions:
     Logic analyzer
-fx2lafw - Saleae Logic with 8 channels: D0 D1 D2 D3 D4 D5 D6 D7
-Supported configuration options:
-    continuous
+Scan options:
+    conn
+fx2lafw:conn=2.2 - Saleae Logic [S/N: Saleae Logic] with 8 channels: D0 D1 D2 D3 D4 D5 D6 D7
+Channel groups:
+    Logic: channels D0 D1 D2 D3 D4 D5 D6 D7
+Supported configuration options across all channel groups:
+    continuous: on, off
     limit_samples: 0 (current)
-    conn: 1.7
+    conn: 2.2 (current)
     samplerate - supported samplerates:
-      20 kHz
+      20 kHz (current)
       25 kHz
-      1 MHz (current)
+      50 kHz
+      100 kHz
+      200 kHz
+      250 kHz
+      500 kHz
+      1 MHz
+      2 MHz
+      3 MHz
+      4 MHz
+      6 MHz
+      8 MHz
+      12 MHz
+      16 MHz
       24 MHz
+      48 MHz
     Supported triggers: 0 1 r f e 
     captureratio: 0 (current)
 ";
@@ -1201,7 +1236,9 @@ Supported configuration options:
         assert_eq!(f.desc, "Saleae Logic");
         assert_eq!(f.logic.len(), 8);
         assert!(f.analog.is_empty());
-        assert_eq!(f.rates, vec![20_000, 25_000, 1_000_000, 24_000_000]);
+        assert_eq!(f.rates.len(), 17);
+        assert_eq!((f.rates[0], f.rates[16]), (20_000, 48_000_000));
+        assert!(f.triggers && f.continuous && !f.frames);
         assert!(!f.has_analog());
         assert!(parse_show("x", "sr: No devices found.").is_err());
     }
