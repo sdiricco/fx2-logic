@@ -174,8 +174,10 @@ The landing page is `docs/index.html` (GitHub Pages, `master` branch, `/docs`).
 
 ## Limitations
 
-- Tested with FX2 analyzers and sigrok's demo driver. Other devices use the same sigrok
-  drivers as PulseView but have not been tried; some need extra firmware (e.g. DSLogic).
+- Multi-device support is tested with sigrok's demo driver (logic, analog, 16 channels,
+  live, `.sr` files); FX2 analyzers were tested on real hardware up to v0.1.0. Other devices
+  use the same sigrok drivers as PulseView but have not been tried; some need extra firmware
+  (e.g. DSLogic).
 - FX2 analyzers: 8 digital channels, 24 MHz max, no analog inputs. At 24 MHz the USB link
   may not keep up for long captures: prefer 4–12 MHz.
 - Live recording on devices with analog channels records the analog channels only.

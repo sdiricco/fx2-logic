@@ -112,13 +112,26 @@ pub fn parse_rate(s: &str) -> Option<u64> {
 }
 
 /// Lines of `sigrok-cli --scan`: one per device, `spec - description…`.
+/// USB devices are listed as `driver:conn=<bus>.<address>`, and the address changes
+/// every time the device is plugged in: when a driver appears only once, the bare
+/// driver name is kept so the selection keeps working after a replug.
 pub fn parse_scan(text: &str) -> Vec<(String, String)> {
-    text.lines()
+    let found: Vec<(String, String)> = text
+        .lines()
         .filter(|l| !l.starts_with(' ') && l.contains(" - "))
         .filter_map(|l| {
             let (spec, desc) = l.split_once(" - ")?;
             let desc = desc.split(" with ").next().unwrap_or(desc);
             Some((spec.trim().to_string(), desc.trim().to_string()))
+        })
+        .collect();
+    let driver = |s: &str| s.split(':').next().unwrap_or(s).to_string();
+    found
+        .iter()
+        .map(|(spec, desc)| {
+            let d = driver(spec);
+            let unique = found.iter().filter(|(s, _)| driver(s) == d).count() == 1;
+            (if unique { d } else { spec.clone() }, desc.clone())
         })
         .collect()
 }
@@ -1199,7 +1212,14 @@ Supported configuration options:
             "The following devices were found:\ndemo - Demo device with 13 channels: D0 A0\nfx2lafw:conn=1.7 - Saleae Logic with 8 channels: D0 D1\n",
         );
         assert_eq!(s[0], ("demo".into(), "Demo device".into()));
-        assert_eq!(s[1].0, "fx2lafw:conn=1.7");
+        // A single FX2: the bare driver name (the USB address changes on replug).
+        assert_eq!(s[1], ("fx2lafw".into(), "Saleae Logic".into()));
+        // Two FX2s: keep the addresses to tell them apart.
+        let two = parse_scan(
+            "fx2lafw:conn=1.7 - Saleae Logic with 8 channels: D0\nfx2lafw:conn=1.9 - Saleae Logic with 8 channels: D0\n",
+        );
+        assert_eq!(two[0].0, "fx2lafw:conn=1.7");
+        assert_eq!(two[1].0, "fx2lafw:conn=1.9");
     }
 
     #[test]
