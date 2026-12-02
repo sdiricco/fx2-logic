@@ -7,13 +7,17 @@
 //!   merged into one segment or block.
 //!
 //! Either way it is at most a few thousand shapes per channel.
+//!
+//! Analog channels are drawn the same way: one min/max segment per pixel column
+//! from the channel's min/max pyramid, or the samples themselves when zoomed in.
 
-use crate::analysis::{BLOCK, Capture, Column};
+use crate::analysis::{AnalogChannel, BLOCK, Capture, Column};
 use egui::{Align2, Color32, FontId, Pos2, Rect, Sense, Shape, Stroke, StrokeKind, Vec2};
 
 pub const LABEL_W: f32 = 170.0;
 pub const RULER_H: f32 = 26.0;
 pub const ROW_H: f32 = 44.0;
+pub const ANALOG_H: f32 = 110.0;
 
 pub const COLORS: [Color32; 8] = [
     Color32::from_rgb(0xF2, 0xC9, 0x4C),
@@ -24,6 +28,13 @@ pub const COLORS: [Color32; 8] = [
     Color32::from_rgb(0xF2, 0x99, 0x4A),
     Color32::from_rgb(0x4F, 0x9D, 0xEB),
     Color32::from_rgb(0xA0, 0xA0, 0xA0),
+];
+/// Analog channel colours.
+pub const ACOLORS: [Color32; 4] = [
+    Color32::from_rgb(0xFF, 0x8A, 0x65),
+    Color32::from_rgb(0x4D, 0xD0, 0xE1),
+    Color32::from_rgb(0xD4, 0xE1, 0x57),
+    Color32::from_rgb(0xF4, 0x8F, 0xB1),
 ];
 const CURSOR_A: Color32 = Color32::from_rgb(0xFF, 0xD1, 0x66);
 const CURSOR_B: Color32 = Color32::from_rgb(0x66, 0xE0, 0xFF);
@@ -82,10 +93,28 @@ impl View {
     }
 }
 
-/// A row to display: channel index, name, colour.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Kind {
+    /// Index into `Capture::channels`.
+    Logic(usize),
+    /// Index into `Capture::analog`.
+    Analog(usize),
+}
+
+impl Kind {
+    pub fn height(self) -> f32 {
+        match self {
+            Kind::Logic(_) => ROW_H,
+            Kind::Analog(_) => ANALOG_H,
+        }
+    }
+}
+
+/// A row to display: channel, user name, device name, colour.
 pub struct Row<'a> {
-    pub ch: usize,
+    pub kind: Kind,
     pub name: &'a str,
+    pub tag: &'a str,
     pub color: Color32,
 }
 
@@ -157,6 +186,29 @@ pub fn fmt_tick(t: f64, step: f64) -> String {
     format!("{:.*} {}", decimals, t / unit, name)
 }
 
+/// A value with an SI prefix: 0.0123 V -> "12.3 mV".
+pub fn fmt_value(v: f64, unit: &str) -> String {
+    let a = v.abs();
+    let (m, p) = if a == 0.0 || !a.is_finite() {
+        (1.0, "")
+    } else if a >= 1e6 {
+        (1e-6, "M")
+    } else if a >= 1e3 {
+        (1e-3, "k")
+    } else if a >= 1.0 {
+        (1.0, "")
+    } else if a >= 1e-3 {
+        (1e3, "m")
+    } else {
+        (1e6, "µ")
+    };
+    // Units reported with a prefix already (mV) are shown as they are.
+    if unit.len() > 1 && (unit.starts_with('m') || unit.starts_with('k')) && unit != "mol" {
+        return format!("{} {unit}", trim(format!("{:.3}", v)));
+    }
+    format!("{} {p}{unit}", trim(format!("{:.3}", v * m)))
+}
+
 pub fn fmt_freq(f: f64) -> String {
     if f >= 1e6 {
         trim(format!("{:.3}", f / 1e6)) + " MHz"
@@ -177,7 +229,7 @@ pub fn show(
     cur: &mut Cursors,
 ) -> bool {
     let avail = ui.available_size();
-    let height = (RULER_H + rows.len() as f32 * ROW_H).max(avail.y);
+    let height = (RULER_H + rows.iter().map(|r| r.kind.height()).sum::<f32>()).max(avail.y);
     let (rect, resp) = ui.allocate_exact_size(Vec2::new(avail.x, height), Sense::click_and_drag());
     let painter = ui.painter_at(rect);
     let plot = Rect::from_min_max(Pos2::new(rect.left() + LABEL_W, rect.top()), rect.max);
@@ -276,36 +328,58 @@ pub fn show(
 
     // ---- Signals -------------------------------------------------------------------
     let (va, vb) = view.sample_range(len);
-    for (i, row) in rows.iter().enumerate() {
-        let top = rect.top() + RULER_H + i as f32 * ROW_H;
-        let y_hi = top + 9.0;
-        let y_lo = top + ROW_H - 9.0;
+    let mut top = rect.top() + RULER_H;
+    for row in rows {
+        let h = row.kind.height();
         painter.hline(
             rect.left()..=rect.right(),
-            top + ROW_H,
+            top + h,
             Stroke::new(1.0, Color32::from_rgb(0x22, 0x26, 0x2d)),
         );
         painter.text(
-            Pos2::new(rect.left() + 10.0, top + ROW_H / 2.0),
+            Pos2::new(rect.left() + 10.0, top + h / 2.0),
             Align2::LEFT_CENTER,
             row.name,
             FontId::proportional(13.0),
             row.color,
         );
-        let tag = format!("D{}", row.ch);
-        if row.name != tag {
+        if row.name != row.tag {
             painter.text(
-                Pos2::new(plot.left() - 8.0, top + ROW_H / 2.0),
+                Pos2::new(plot.left() - 8.0, top + h / 2.0),
                 Align2::RIGHT_CENTER,
-                tag,
+                row.tag,
                 FontId::monospace(11.0),
                 Color32::from_gray(110),
             );
         }
-        if vb <= va {
-            continue;
+        if vb > va {
+            match row.kind {
+                Kind::Logic(ch) => draw_channel(
+                    &painter,
+                    cap,
+                    ch,
+                    row.color,
+                    view,
+                    plot,
+                    va,
+                    vb,
+                    top + 9.0,
+                    top + h - 9.0,
+                ),
+                Kind::Analog(ch) => draw_analog(
+                    &painter,
+                    &cap.analog[ch],
+                    row.color,
+                    view,
+                    plot,
+                    va,
+                    vb,
+                    top,
+                    h,
+                ),
+            }
         }
-        draw_channel(&painter, cap, row, view, plot, va, vb, y_hi, y_lo);
+        top += h;
     }
 
     // ---- Cursors ---------------------------------------------------------------------
@@ -350,7 +424,8 @@ pub fn show(
 fn draw_channel(
     painter: &egui::Painter,
     cap: &Capture,
-    row: &Row,
+    ch: usize,
+    color: Color32,
     view: &View,
     plot: Rect,
     va: u64,
@@ -358,8 +433,8 @@ fn draw_channel(
     y_hi: f32,
     y_lo: f32,
 ) {
-    let ch = &cap.channels[row.ch];
-    let stroke = Stroke::new(1.5, row.color);
+    let ch = &cap.channels[ch];
+    let stroke = Stroke::new(1.5, color);
     let x_of = |s: f64| plot.left() + ((s - view.start) / view.spp) as f32;
     let x_start = x_of(va as f64).max(plot.left());
     let x_end = x_of(vb as f64).min(plot.right());
@@ -391,8 +466,8 @@ fn draw_channel(
     }
     // In dense blocks the fill height is the column's duty cycle, so ramps are
     // visible when zoomed out. The duty comes from prefix sums (no edge walk).
-    let envelope = row.color.gamma_multiply(0.12);
-    let fill = row.color.gamma_multiply(0.55);
+    let envelope = color.gamma_multiply(0.12);
+    let fill = color.gamma_multiply(0.55);
     let span = y_lo - y_hi;
     let mut runs: Vec<(Col, f32, f32, f32)> = Vec::new();
     let px0 = (x_start - plot.left()).floor() as i64;
@@ -436,7 +511,7 @@ fn draw_channel(
             _ => runs.push((col, x, x + 1.0, h)),
         }
     }
-    let thin = Stroke::new(1.0, row.color.gamma_multiply(0.5));
+    let thin = Stroke::new(1.0, color.gamma_multiply(0.5));
     let mut prev: Option<Col> = None;
     for (col, x0, x1, h) in runs {
         let (x0, x1) = (x0.max(plot.left()), x1.min(plot.right()));
@@ -470,6 +545,99 @@ fn draw_channel(
     }
 }
 
+/// Vertical range of an analog row: the channel's overall min/max plus a margin.
+pub fn analog_range(ch: &AnalogChannel) -> (f32, f32) {
+    let (lo, hi) = if ch.lo.is_finite() && ch.hi.is_finite() {
+        (ch.lo, ch.hi)
+    } else {
+        (0.0, 1.0)
+    };
+    let span = (hi - lo).max(1e-6);
+    if hi - lo < 1e-9 {
+        return (lo - 1.0, hi + 1.0);
+    }
+    (lo - span * 0.08, hi + span * 0.08)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn draw_analog(
+    painter: &egui::Painter,
+    ch: &AnalogChannel,
+    color: Color32,
+    view: &View,
+    plot: Rect,
+    va: u64,
+    vb: u64,
+    top: f32,
+    h: f32,
+) {
+    let vb = vb.min(ch.len());
+    if vb <= va {
+        return;
+    }
+    let (lo, hi) = analog_range(ch);
+    let (y0, y1) = (top + h - 8.0, top + 8.0);
+    let y = |v: f32| y0 + (v - lo) / (hi - lo) * (y1 - y0);
+    // Zero line and scale labels.
+    if lo < 0.0 && hi > 0.0 {
+        painter.hline(
+            plot.left()..=plot.right(),
+            y(0.0),
+            Stroke::new(1.0, Color32::from_rgb(0x2c, 0x32, 0x3b)),
+        );
+    }
+    for (v, yy, align) in [
+        (ch.hi, y1 - 6.0, Align2::RIGHT_TOP),
+        (ch.lo, y0 + 6.0, Align2::RIGHT_BOTTOM),
+    ] {
+        if v.is_finite() {
+            painter.text(
+                Pos2::new(plot.left() - 8.0, yy),
+                align,
+                fmt_value(v as f64, &ch.unit),
+                FontId::monospace(10.0),
+                Color32::from_gray(120),
+            );
+        }
+    }
+    let x_of = |s: f64| plot.left() + ((s - view.start) / view.spp) as f32;
+    let stroke = Stroke::new(1.3, color);
+    if view.spp <= 1.5 {
+        // Zoomed in: the samples themselves.
+        let pts: Vec<Pos2> = (va..vb)
+            .filter_map(|i| {
+                let v = ch.samples[i as usize];
+                v.is_finite().then(|| Pos2::new(x_of(i as f64), y(v)))
+            })
+            .collect();
+        if view.spp < 0.2 {
+            for p in &pts {
+                painter.circle_filled(*p, 2.0, color);
+            }
+        }
+        painter.add(Shape::line(pts, stroke));
+        return;
+    }
+    // One min/max segment per pixel column, joined into a single zig-zag line.
+    let x_start = x_of(va as f64).max(plot.left());
+    let x_end = x_of(vb as f64).min(plot.right());
+    let px0 = (x_start - plot.left()).floor() as i64;
+    let px1 = (x_end - plot.left()).ceil() as i64;
+    let bound = |px: i64| (view.start + px as f64 * view.spp).clamp(va as f64, vb as f64) as u64;
+    let mut pts = Vec::with_capacity(((px1 - px0) * 2).max(0) as usize);
+    for px in px0..px1 {
+        let (a, b) = (bound(px), bound(px + 1).max(bound(px) + 1));
+        if let Some((mn, mx)) = ch.min_max(a, b) {
+            let x = plot.left() + px as f32 + 0.5;
+            pts.push(Pos2::new(x, y(mx)));
+            if mx != mn {
+                pts.push(Pos2::new(x, y(mn)));
+            }
+        }
+    }
+    painter.add(Shape::line(pts, stroke));
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -490,6 +658,9 @@ mod tests {
         assert_eq!(fmt_tick(2.40005, 5e-5), "2.40005 s");
         assert_eq!(fmt_tick(0.5, 0.5), "500 ms");
         assert_eq!(fmt_tick(0.0015, 5e-4), "1.5 ms");
+        assert_eq!(fmt_value(0.0123, "V"), "12.3 mV");
+        assert_eq!(fmt_value(3.0, "A"), "3 A");
+        assert_eq!(fmt_value(-2500.0, "V"), "-2.5 kV");
     }
 
     #[test]

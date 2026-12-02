@@ -12,3 +12,4 @@ egui = "0.37"
 egui_plot = "0.38.0"
 png = "0.18.1"
 rfd = "0.18.0"
+zip = { version = "2", default-features = false, features = ["deflate"] }

@@ -6,7 +6,8 @@
 //! every query (level at a point, edges in a range, high time in a range) becomes
 //! a binary search. That is what keeps rendering fast at any zoom level.
 
-pub const CHANNELS: usize = 8;
+/// Maximum number of logic channels (one bit each in a 64-bit sample word).
+pub const MAX_LOGIC: usize = 64;
 
 /// Samples per block of the block index (see `Channel::build_blocks`).
 pub const BLOCK: u64 = 1024;
@@ -198,22 +199,23 @@ impl Channel {
     }
 }
 
-/// Extracts edges from a stream of raw 1-byte samples (bit n = channel n),
-/// chunk after chunk.
+/// Extracts edges from a stream of raw samples (bit n = logic channel n), chunk
+/// after chunk. Samples come either as bytes (up to 8 channels, the fast path) or
+/// as 64-bit words (up to 64 channels).
 #[derive(Default)]
 pub struct EdgeExtractor {
-    prev: Option<u8>,
+    prev: Option<u64>,
     pos: u64,
 }
 
 impl EdgeExtractor {
-    /// Feeds a chunk, appending edge indices to `out[ch]`. Returns the very first
-    /// sample of the stream (only on the call that sees it).
-    pub fn feed(&mut self, data: &[u8], out: &mut [Vec<u64>]) -> Option<u8> {
+    /// Feeds a chunk of 1-byte samples, appending edge indices to `out[ch]`.
+    /// Returns the very first sample of the stream (only on the call that sees it).
+    pub fn feed(&mut self, data: &[u8], out: &mut [Vec<u64>]) -> Option<u64> {
         let (mut prev, skip, first) = match self.prev {
-            Some(p) => (p, 0, None),
+            Some(p) => (p as u8, 0, None),
             None => match data.first() {
-                Some(&b) => (b, 1, Some(b)),
+                Some(&b) => (b, 1, Some(b as u64)),
                 None => return None,
             },
         };
@@ -221,14 +223,64 @@ impl EdgeExtractor {
             let mut diff = b ^ prev;
             while diff != 0 {
                 let ch = diff.trailing_zeros() as usize;
-                out[ch].push(self.pos + i as u64);
+                if let Some(o) = out.get_mut(ch) {
+                    o.push(self.pos + i as u64);
+                }
                 diff &= diff - 1;
             }
             prev = b;
         }
+        self.prev = Some(prev as u64);
+        self.pos += data.len() as u64;
+        first
+    }
+
+    /// Like `feed`, with one 64-bit word per sample.
+    pub fn feed_words(&mut self, data: &[u64], out: &mut [Vec<u64>]) -> Option<u64> {
+        let (mut prev, skip, first) = match self.prev {
+            Some(p) => (p, 0, None),
+            None => match data.first() {
+                Some(&w) => (w, 1, Some(w)),
+                None => return None,
+            },
+        };
+        for (i, &w) in data.iter().enumerate().skip(skip) {
+            let mut diff = w ^ prev;
+            while diff != 0 {
+                let ch = diff.trailing_zeros() as usize;
+                if let Some(o) = out.get_mut(ch) {
+                    o.push(self.pos + i as u64);
+                }
+                diff &= diff - 1;
+            }
+            prev = w;
+        }
         self.prev = Some(prev);
         self.pos += data.len() as u64;
         first
+    }
+
+    /// Feeds raw little-endian samples of `unitsize` bytes each (sigrok binary
+    /// output). `unitsize` 1 takes the byte fast path. `data` must hold whole samples.
+    pub fn feed_units(
+        &mut self,
+        data: &[u8],
+        unitsize: usize,
+        out: &mut [Vec<u64>],
+    ) -> Option<u64> {
+        if unitsize <= 1 {
+            return self.feed(data, out);
+        }
+        let words: Vec<u64> = data
+            .chunks_exact(unitsize)
+            .map(|c| {
+                let mut b = [0u8; 8];
+                let n = c.len().min(8);
+                b[..n].copy_from_slice(&c[..n]);
+                u64::from_le_bytes(b)
+            })
+            .collect();
+        self.feed_words(&words, out)
     }
 
     /// Samples consumed so far.
@@ -245,7 +297,7 @@ pub struct Column {
     pub high: u64,
 }
 
-/// A complete capture.
+/// A complete capture: logic channels (edges) and analog channels (samples).
 #[derive(Clone, Debug, Default)]
 pub struct Capture {
     /// Sample rate (Hz).
@@ -253,41 +305,72 @@ pub struct Capture {
     /// Number of samples.
     pub len: u64,
     pub channels: Vec<Channel>,
+    /// Device names of the logic channels (D0, D1, …), same order as `channels`.
+    pub names: Vec<String>,
+    pub analog: Vec<AnalogChannel>,
+}
+
+/// Default logic channel names: D0, D1, …
+pub fn default_names(n: usize) -> Vec<String> {
+    (0..n).map(|i| format!("D{i}")).collect()
 }
 
 impl Capture {
-    /// Builds the channels from raw 1-byte samples (bit n = channel n).
+    #[cfg(test)]
+    /// Builds 8 logic channels from raw 1-byte samples (bit n = channel n).
     /// A single pass over the data: each byte is compared with the previous one.
     pub fn from_samples(rate: f64, data: &[u8]) -> Self {
-        let mut edges: Vec<Vec<u64>> = vec![Vec::new(); CHANNELS];
-        let first = EdgeExtractor::default().feed(data, &mut edges).unwrap_or(0);
+        Self::from_units(rate, data, 1, default_names(8))
+    }
+
+    #[cfg(test)]
+    /// Builds the logic channels from raw little-endian samples of `unitsize` bytes.
+    pub fn from_units(rate: f64, data: &[u8], unitsize: usize, names: Vec<String>) -> Self {
+        let n = names.len();
+        let mut edges: Vec<Vec<u64>> = vec![Vec::new(); n];
+        let mut ex = EdgeExtractor::default();
+        let first = ex
+            .feed_units(data, unitsize.max(1), &mut edges)
+            .unwrap_or(0);
         let channels = edges
             .into_iter()
             .enumerate()
-            .map(|(ch, e)| Channel::new(first & (1 << ch) != 0, e))
+            .map(|(ch, e)| Channel::new(first >> ch & 1 != 0, e))
             .collect();
-        Capture::new(rate, data.len() as u64, channels)
+        let mut c = Capture::new(rate, ex.len(), channels);
+        c.names = names;
+        c
     }
 
     /// An empty capture that grows with `append` (live capture).
-    pub fn live(rate: f64, first: u8) -> Self {
-        let channels = (0..CHANNELS)
-            .map(|ch| Channel::new(first & (1 << ch) != 0, Vec::new()))
+    /// `analog` = (name, unit) of each analog channel.
+    pub fn live(rate: f64, first: u64, names: Vec<String>, analog: &[(String, String)]) -> Self {
+        let channels = (0..names.len())
+            .map(|ch| Channel::new(first >> ch & 1 != 0, Vec::new()))
             .collect();
         Capture {
             rate,
             len: 0,
             channels,
+            names,
+            analog: analog
+                .iter()
+                .map(|(n, u)| AnalogChannel::new(n.clone(), u.clone(), Vec::new()))
+                .collect(),
         }
     }
 
-    /// Appends new edges (from an `EdgeExtractor`) and grows the capture to `len` samples.
-    pub fn append(&mut self, len: u64, edges: Vec<Vec<u64>>) {
+    /// Appends new edges (from an `EdgeExtractor`) and analog samples, and grows the
+    /// capture to `len` samples.
+    pub fn append(&mut self, len: u64, edges: Vec<Vec<u64>>, analog: Vec<Vec<f32>>) {
         for (ch, new) in self.channels.iter_mut().zip(edges) {
             for e in new {
                 ch.push_edge(e);
             }
             ch.extend_blocks(len);
+        }
+        for (ch, new) in self.analog.iter_mut().zip(analog) {
+            ch.push(&new);
         }
         self.len = len;
     }
@@ -305,22 +388,230 @@ impl Capture {
         self.channels.iter().map(|c| c.edges.len()).sum()
     }
 
-    /// Creates the capture and builds the block index of every channel.
+    /// Approximate memory use in bytes.
+    pub fn memory(&self) -> usize {
+        self.edge_count() * 16
+            + self
+                .analog
+                .iter()
+                .map(|a| a.samples.len() * 5)
+                .sum::<usize>()
+    }
+
+    /// Creates the capture (logic channels named D0, D1, …) and builds the block
+    /// index of every channel.
     pub fn new(rate: f64, len: u64, mut channels: Vec<Channel>) -> Self {
-        channels.resize(CHANNELS, Channel::default());
         for ch in &mut channels {
             ch.build_blocks(len);
         }
         Capture {
             rate,
             len,
+            names: default_names(channels.len()),
             channels,
+            analog: Vec::new(),
         }
     }
 
     pub fn duration_s(&self) -> f64 {
         self.len as f64 / self.rate
     }
+}
+
+// ---- Analog channels --------------------------------------------------------------
+
+/// Reduction factor between min/max levels.
+const MM: u64 = 16;
+
+/// An analog channel: raw samples plus a min/max pyramid (each level summarises
+/// `MM` entries of the level below). Any range's min/max costs a few dozen reads,
+/// so a column-per-pixel rendering stays fast at any zoom.
+#[derive(Clone, Debug, Default)]
+pub struct AnalogChannel {
+    pub name: String,
+    /// Unit as reported by the device (V, A, …).
+    pub unit: String,
+    pub samples: Vec<f32>,
+    /// `levels[k][i]` = (min, max) of samples `[i * MM^(k+1), (i+1) * MM^(k+1))`.
+    /// Only complete blocks are stored.
+    levels: Vec<Vec<(f32, f32)>>,
+    /// Overall min / max (NaN samples are ignored).
+    pub lo: f32,
+    pub hi: f32,
+}
+
+impl AnalogChannel {
+    pub fn new(name: String, unit: String, samples: Vec<f32>) -> Self {
+        let mut c = AnalogChannel {
+            name,
+            unit,
+            samples: Vec::new(),
+            levels: Vec::new(),
+            lo: f32::INFINITY,
+            hi: f32::NEG_INFINITY,
+        };
+        c.push(&samples);
+        c
+    }
+
+    /// Appends samples and extends the pyramid with the blocks they complete.
+    pub fn push(&mut self, new: &[f32]) {
+        for &v in new {
+            if v.is_finite() {
+                self.lo = self.lo.min(v);
+                self.hi = self.hi.max(v);
+            }
+        }
+        self.samples.extend_from_slice(new);
+        let mut k = 0;
+        loop {
+            let below_len = if k == 0 {
+                self.samples.len() as u64
+            } else {
+                self.levels[k - 1].len() as u64
+            };
+            if below_len < MM {
+                break;
+            }
+            if self.levels.len() <= k {
+                self.levels.push(Vec::new());
+            }
+            while (self.levels[k].len() as u64 + 1) * MM <= below_len {
+                let i = self.levels[k].len() * MM as usize;
+                let (mut lo, mut hi) = (f32::INFINITY, f32::NEG_INFINITY);
+                if k == 0 {
+                    for &v in &self.samples[i..i + MM as usize] {
+                        if v.is_finite() {
+                            lo = lo.min(v);
+                            hi = hi.max(v);
+                        }
+                    }
+                } else {
+                    for &(a, b) in &self.levels[k - 1][i..i + MM as usize] {
+                        lo = lo.min(a);
+                        hi = hi.max(b);
+                    }
+                }
+                self.levels[k].push((lo, hi));
+            }
+            k += 1;
+        }
+    }
+
+    pub fn len(&self) -> u64 {
+        self.samples.len() as u64
+    }
+
+    /// Value at sample `s` (clamped to the capture).
+    pub fn value_at(&self, s: u64) -> Option<f32> {
+        if self.samples.is_empty() {
+            return None;
+        }
+        Some(self.samples[(s as usize).min(self.samples.len() - 1)])
+    }
+
+    /// (min, max) of samples `[a, b)`; `None` for an empty range.
+    pub fn min_max(&self, a: u64, b: u64) -> Option<(f32, f32)> {
+        let b = b.min(self.len());
+        if b <= a {
+            return None;
+        }
+        let (mut lo, mut hi) = (f32::INFINITY, f32::NEG_INFINITY);
+        let mut i = a;
+        while i < b {
+            // Largest complete block that starts at `i` and fits in the range.
+            let mut took = false;
+            for k in (0..self.levels.len()).rev() {
+                let size = MM.pow(k as u32 + 1);
+                if i.is_multiple_of(size)
+                    && i + size <= b
+                    && ((i / size) as usize) < self.levels[k].len()
+                {
+                    let (x, y) = self.levels[k][(i / size) as usize];
+                    lo = lo.min(x);
+                    hi = hi.max(y);
+                    i += size;
+                    took = true;
+                    break;
+                }
+            }
+            if !took {
+                let v = self.samples[i as usize];
+                if v.is_finite() {
+                    lo = lo.min(v);
+                    hi = hi.max(v);
+                }
+                i += 1;
+            }
+        }
+        if lo > hi { None } else { Some((lo, hi)) }
+    }
+}
+
+/// Measurements of an analog channel over a range.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct AnalogStats {
+    pub min: f32,
+    pub max: f32,
+    pub mean: f64,
+    pub rms: f64,
+    /// From crossings of the mid level, with 10 % hysteresis.
+    pub freq: Option<f64>,
+    /// True when mean/RMS/frequency were computed on a subset (very long ranges).
+    pub approx: bool,
+}
+
+/// Above this many samples, mean / RMS / frequency use every n-th sample.
+const ANALOG_STATS_MAX: u64 = 4_000_000;
+
+pub fn analog_stats(ch: &AnalogChannel, rate: f64, a: u64, b: u64) -> Option<AnalogStats> {
+    let b = b.min(ch.len());
+    let (min, max) = ch.min_max(a, b)?;
+    let stride = (b - a).div_ceil(ANALOG_STATS_MAX).max(1);
+    let (mut sum, mut sq, mut n) = (0f64, 0f64, 0u64);
+    let mid = (min + max) / 2.0;
+    let hyst = (max - min) * 0.1;
+    let mut state: Option<bool> = None;
+    let (mut first_rise, mut last_rise, mut rises) = (0u64, 0u64, 0u64);
+    let mut i = a;
+    while i < b {
+        let v = ch.samples[i as usize];
+        if v.is_finite() {
+            sum += v as f64;
+            sq += (v as f64) * (v as f64);
+            n += 1;
+            let hi = v > mid + hyst;
+            let lo = v < mid - hyst;
+            match state {
+                Some(false) if hi => {
+                    state = Some(true);
+                    if rises == 0 {
+                        first_rise = i;
+                    }
+                    last_rise = i;
+                    rises += 1;
+                }
+                Some(true) if lo => state = Some(false),
+                None if hi => state = Some(true),
+                None if lo => state = Some(false),
+                _ => {}
+            }
+        }
+        i += stride;
+    }
+    if n == 0 {
+        return None;
+    }
+    let freq = (rises >= 2 && max - min > 0.0 && last_rise > first_rise)
+        .then(|| (rises - 1) as f64 * rate / (last_rise - first_rise) as f64);
+    Some(AnalogStats {
+        min,
+        max,
+        mean: sum / n as f64,
+        rms: (sq / n as f64).sqrt(),
+        freq,
+        approx: stride > 1,
+    })
 }
 
 /// Measurements of a channel over a range.
@@ -540,11 +831,11 @@ mod tests {
         let mut ex = EdgeExtractor::default();
         let mut live: Option<Capture> = None;
         for chunk in data.chunks(1777) {
-            let mut edges = vec![Vec::new(); CHANNELS];
+            let mut edges = vec![Vec::new(); 8];
             if let Some(first) = ex.feed(chunk, &mut edges) {
-                live = Some(Capture::live(1e6, first));
+                live = Some(Capture::live(1e6, first, default_names(8), &[]));
             }
-            live.as_mut().unwrap().append(ex.len(), edges);
+            live.as_mut().unwrap().append(ex.len(), edges, Vec::new());
         }
         let mut live = live.unwrap();
         // Block index while growing (full blocks only) matches the batch one.
@@ -637,5 +928,59 @@ mod tests {
             assert!(t_stats.as_millis() < 50, "slow stats: {t_stats:?}");
             assert!(t_frame.as_micros() < 500, "slow frame: {t_frame:?}");
         }
+    }
+
+    #[test]
+    fn sixteen_channels_from_units() {
+        // 2-byte samples: channel 9 toggles every 3 samples, channel 0 every sample.
+        let words: Vec<u16> = (0..30u16).map(|i| (i % 2) | (((i / 3) % 2) << 9)).collect();
+        let bytes: Vec<u8> = words.iter().flat_map(|w| w.to_le_bytes()).collect();
+        let c = Capture::from_units(1.0, &bytes, 2, default_names(16));
+        assert_eq!(c.len, 30);
+        assert_eq!(c.channels.len(), 16);
+        assert_eq!(c.channels[0].edges.len(), 29);
+        assert_eq!(c.channels[9].edges, vec![3, 6, 9, 12, 15, 18, 21, 24, 27]);
+        assert!(c.channels[5].edges.is_empty());
+    }
+
+    #[test]
+    fn analog_min_max_matches_brute_force() {
+        let v: Vec<f32> = (0..70_000u32)
+            .map(|i| ((i as f32) * 0.013).sin() * 3.0 + ((i * 7919 % 101) as f32) * 0.01)
+            .collect();
+        // Built in uneven chunks, like a live capture.
+        let mut ch = AnalogChannel::new("A0".into(), "V".into(), Vec::new());
+        for c in v.chunks(4999) {
+            ch.push(c);
+        }
+        for (a, b) in [
+            (0, 70_000),
+            (5, 6),
+            (17, 4113),
+            (4096, 65536),
+            (69_990, 70_000),
+            (100, 100_000),
+        ] {
+            let bb = b.min(v.len());
+            let lo = v[a..bb].iter().cloned().fold(f32::INFINITY, f32::min);
+            let hi = v[a..bb].iter().cloned().fold(f32::NEG_INFINITY, f32::max);
+            assert_eq!(ch.min_max(a as u64, b as u64), Some((lo, hi)), "{a}..{b}");
+        }
+        assert_eq!(ch.min_max(10, 10), None);
+    }
+
+    #[test]
+    fn analog_stats_of_sine() {
+        // 50 Hz sine, amplitude 2, offset 1, sampled at 10 kHz for 1 s.
+        let v: Vec<f32> = (0..10_000)
+            .map(|i| 1.0 + 2.0 * (std::f64::consts::TAU * 50.0 * i as f64 / 1e4).sin() as f32)
+            .collect();
+        let ch = AnalogChannel::new("A0".into(), "V".into(), v);
+        let st = analog_stats(&ch, 1e4, 0, 10_000).unwrap();
+        assert!((st.max - 3.0).abs() < 1e-3 && (st.min + 1.0).abs() < 1e-3);
+        assert!((st.mean - 1.0).abs() < 1e-3);
+        assert!((st.freq.unwrap() - 50.0).abs() < 0.1, "{:?}", st.freq);
+        // RMS of 1 + 2 sin = sqrt(1 + 2) = 1.732.
+        assert!((st.rms - 3f64.sqrt()).abs() < 1e-3);
     }
 }

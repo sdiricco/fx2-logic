@@ -8,26 +8,34 @@
 
 <img alt="FX2 Logic" src="docs/assets/overview.png" width="900">
 
-A fast desktop front-end for **cheap Cypress FX2 based logic analyzers** (the common
-8-channel / 24 MHz Saleae clones). Written in **Rust + egui**: smooth at any zoom level even
-with millions of edges, with automatic frequency and duty-cycle measurements.
+A fast desktop front-end for logic analyzers and oscilloscopes, built for the **cheap Cypress
+FX2 based logic analyzers** (the common 8-channel / 24 MHz Saleae clones) and working with
+**any device supported by sigrok**. Written in **Rust + egui**: smooth at any zoom level even
+with millions of edges, with automatic frequency, duty-cycle and voltage measurements.
 
 ## Features
 
-- **Single capture** from FX2 logic analyzers through `sigrok-cli` (`fx2lafw` driver),
-  100 kHz to 24 MHz, with an optional **trigger** on the rising or falling edge of any channel.
+- **Any sigrok device**: FX2 analyzers (`fx2lafw`) are found automatically; the Device menu
+  lists every USB device sigrok detects, and "Other device…" connects serial or network
+  instruments with a driver spec (e.g. `rigol-ds:conn=tcp-raw/192.168.1.10/5555`). Sample
+  rates, channels, trigger and streaming support are read from the device.
+- **Single capture** with an optional **trigger** on the rising or falling edge of any channel.
+- **Logic and analog channels**: up to 64 logic channels; analog channels (oscilloscopes,
+  mixed-signal devices) are drawn with a min/max envelope that stays fast at any zoom.
 - **Live recording**: streams continuously until you press Stop. The view follows the newest
   data and the measurements update in real time; scroll back at any time (Follow resumes).
 - **Waveforms** that stay fluid at any zoom. In dense regions (e.g. a PWM seen from far
   away) the fill height is the duty cycle, so ramps and modulation are visible at a glance.
 - **Automatic measurements** per channel: state (always high/low, PWM/clock, pulses),
-  frequency, duty cycle, min/max period (jitter), high pulse width, edge count. Over the
-  visible area, between the two cursors, or over the whole capture.
+  frequency, duty cycle, min/max period (jitter), high pulse width, edge count; for analog
+  channels min, max, peak-peak, mean, RMS and frequency. Over the visible area, between the
+  two cursors, or over the whole capture.
 - **Duty over time**: plots the average duty cycle per time window (ramps, soft starts,
   modulation).
 - **Cursors** A and B with Δt and 1/Δt; levels of every channel under the mouse.
 - **Editable channel names**, show/hide channels.
-- **Save / Open** captures (`.fx2l` files store only the edges, so they stay small).
+- **Save / Open** captures (`.fx2l` files store only the edges, so they stay small) and
+  **open sigrok / PulseView session files** (`.sr`).
 - **Demo** signals to try everything without hardware.
 
 ## Install (macOS)
@@ -64,6 +72,11 @@ expect it, check the probe and the ground.
 
 ## Usage
 
+**Device**: the first FX2 analyzer found is selected at start; press **⟳ Scan** after
+plugging in another device, or use **Other device…** for serial/network instruments
+(driver name plus `:conn=…`, as in `sigrok-cli -d`). sigrok's own *Demo device* is always
+listed and is handy to try analog channels without hardware.
+
 **Single**: choose the **Sample rate** (4 MHz is fine for signals up to a few tens of kHz)
 and the **Duration**, optionally a **Trigger** (e.g. "D1 ↑"), then press **● Capture**.
 With a trigger the capture starts at the first matching edge; if the signal is already in
@@ -91,6 +104,11 @@ Read the **Measurements** at the bottom, or open **Duty over time**.
 - **Acquisition**: `sigrok-cli -d fx2lafw --config samplerate=… --samples … -O binary` writes
   raw samples (1 byte = 8 channels) to stdout; a background thread reads them in chunks,
   with progress and cancel.
+- **Devices**: `sigrok-cli --scan` lists them, `sigrok-cli -d <spec> --show` tells channels,
+  sample rates and options. Logic-only devices stream raw binary (1 to 8 bytes per sample).
+  With analog channels a single capture is written as a sigrok session file (`-O srzip`)
+  and read back, because sigrok-cli 0.5's CSV output mixes up analog and logic data; live
+  recording uses the text `analog` output.
 - **Live**: `sigrok-cli --continuous` with its stdin kept open (it stops on the first key
   or EOF on stdin, which is also how Stop works). Edges are extracted on the background
   thread and sent to the UI ~30 times per second; the prefix sums and the block index are
@@ -108,6 +126,8 @@ Read the **Measurements** at the bottom, or open **Duty over time**.
   resume from the previous column, and identical neighbouring columns are merged.
 - **Block index** (16 bytes per 1024 samples, cache friendly): when zoomed far out, rendering
   reads only this index and never touches the edge list.
+- **Analog min/max pyramid**: each level summarises 16 entries of the one below, so the
+  min/max of any pixel column costs a few dozen reads.
 
 Result (`big_capture_is_fast` test, 10 million edges on one channel): measurements in ~20 µs,
 a 2400-column frame in ~30 µs per channel.
@@ -127,6 +147,8 @@ cargo run --release -- --demo --view 2400,2400.25 --screenshot z.png   # zoom 24
 cargo run --release -- --demo --tab ramp --screenshot r.png            # duty over time
 cargo run --release -- --capture --trigger none --screenshot c.png     # real capture
 cargo run --release -- --live 5 --screenshot l.png                     # 5 s live recording
+cargo run --release -- --device demo --rate 100000 --capture --screenshot a.png  # sigrok demo, analog
+cargo run --release -- --open capture.sr --screenshot s.png            # PulseView session file
 ```
 
 ### Release
@@ -145,15 +167,19 @@ The landing page is `docs/index.html` (GitHub Pages, `master` branch, `/docs`).
 
 | File | Contents |
 |---|---|
-| `src/analysis.rs` | edges, prefix sums, block index, measurements, duty over time |
-| `src/capture.rs` | sigrok-cli capture, demo signals, `.fx2l` save/open |
+| `src/analysis.rs` | edges, prefix sums, block index, analog min/max pyramid, measurements |
+| `src/capture.rs` | devices, sigrok-cli capture and live, `.sr` reader, demo signals, `.fx2l` save/open |
 | `src/wave.rs` | waveform view, ruler, cursors, zoom |
 | `src/app.rs` | window: toolbar, channels, measurements, duty plot |
 
 ## Limitations
 
-- Hardware limits: 8 digital channels, 24 MHz max, no analog inputs.
-- At 24 MHz the USB link may not keep up for long captures: prefer 4–12 MHz.
+- Tested with FX2 analyzers and sigrok's demo driver. Other devices use the same sigrok
+  drivers as PulseView but have not been tried; some need extra firmware (e.g. DSLogic).
+- FX2 analyzers: 8 digital channels, 24 MHz max, no analog inputs. At 24 MHz the USB link
+  may not keep up for long captures: prefer 4–12 MHz.
+- Live recording on devices with analog channels records the analog channels only.
+- Analog units are shown when the device reports them (not available from `.sr` files).
 - No protocol decoders (UART, I2C, SPI) yet.
 - No trigger in live mode.
 - Released and tested on macOS only (it builds elsewhere, but there is no package yet).
