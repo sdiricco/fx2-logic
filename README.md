@@ -49,8 +49,9 @@ brew install --cask sdiricco/probescope/probescope
 ```
 
 This installs the app and `sigrok-cli` (the logic analyzer driver, which includes the
-`fx2lafw` firmware). Upgrade with `brew upgrade --cask probescope`. Coming from FX2 Logic 0.1.0? Run
-`brew uninstall --cask fx2-logic` first. Alternatively download
+`fx2lafw` firmware). Upgrade with `brew upgrade --cask probescope`. Coming from FX2 Logic 0.1.0?
+Homebrew follows the rename, but the renamed tap must be trusted again:
+`brew trust sdiricco/probescope && brew upgrade --cask fx2-logic`. Alternatively download
 the `.dmg` from [Releases](https://github.com/sdiricco/probescope/releases) and run
 `brew install sigrok-cli`. The app is signed with a Developer ID and notarized by Apple.
 No other drivers are needed: sigrok uploads the firmware to the device automatically.
